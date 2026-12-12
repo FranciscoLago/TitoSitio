@@ -148,7 +148,7 @@ map.on('moveend', () => { const c = map.getCenter(); store.set('vista', [c.lat, 
 const lineas = L.layerGroup().addTo(map);
 
 const pinIcon = (it, nuevo) => L.divIcon({
-  className: 'pin' + (nuevo ? ' nuevo' : ''), iconSize: [42, 42], iconAnchor: [21, 50],
+  className: 'pin' + (nuevo ? ' nuevo' : ''), iconSize: [44, 44], iconAnchor: [22, 54],
   html: `<div class="cuerpo" style="--c:${ESTADOS[it.estado].c}">${svg(it.categoria, '')}</div>` + (map.getZoom() >= 11 ? `<span class="nombre">${esc(it.nombre)}</span>` : '')
 });
 function pintar() {
@@ -203,22 +203,178 @@ function filtroCats() {
   });
 }
 
-/* ---------- GPS ---------- */
+/* ---------- GPS: posición puntual, seguimiento en directo y grabación ---------- */
+const yoIcon = () => L.divIcon({ className: 'yo-wrap', iconSize: [44, 44],
+  html: `<div class="yo-cono" style="${yo && yo.rumbo != null ? `transform:rotate(${yo.rumbo}deg)` : 'display:none'}"></div><div class="yo"></div>` });
+function ponerYo(p) {
+  const c = p.coords;
+  yo = { lat: c.latitude, lng: c.longitude, acc: c.accuracy, rumbo: c.heading != null && c.speed > 1 ? c.heading : null, vel: c.speed, t: p.timestamp };
+  if (!meMarker) meMarker = L.marker([yo.lat, yo.lng], { icon: yoIcon(), interactive: false, zIndexOffset: 1000 }).addTo(map);
+  else { meMarker.setLatLng([yo.lat, yo.lng]); meMarker.setIcon(yoIcon()); }
+  return yo;
+}
+const errGps = err => new Error(err.code === 1 ? 'Sin permiso para usar la ubicación' : 'No se pudo obtener la ubicación');
 function gps() {
   return new Promise((res, rej) => {
     if (!navigator.geolocation) return rej(new Error('Este navegador no da la ubicación'));
-    navigator.geolocation.getCurrentPosition(p => {
-      yo = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy };
-      if (!meMarker) meMarker = L.marker([yo.lat, yo.lng], { icon: L.divIcon({ className: 'yo', iconSize: [20, 20] }), interactive: false, zIndexOffset: 1000 }).addTo(map);
-      else meMarker.setLatLng([yo.lat, yo.lng]);
-      res(yo);
-    }, err => rej(new Error(err.code === 1 ? 'Sin permiso para usar la ubicación' : 'No se pudo obtener la ubicación')),
-    { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 });
+    if (yo && Date.now() - yo.t < 5000) return res(yo);
+    navigator.geolocation.getCurrentPosition(p => res(ponerYo(p)), e => rej(errGps(e)), { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 });
   });
 }
-$('#bLocate').onclick = async () => {
-  try { const p = await gps(); map.flyTo([p.lat, p.lng], Math.max(map.getZoom(), 13), { duration: .8 }); } catch (e) { toast(e.message); }
+
+// Un único "vigilante" del GPS, encendido mientras se sigue la posición o se graba una ruta.
+let vigia = null, siguiendo = false;
+function vigilar() {
+  const hace = siguiendo || rec;
+  if (hace && vigia == null && navigator.geolocation) {
+    vigia = navigator.geolocation.watchPosition(p => {
+      ponerYo(p);
+      if (siguiendo) map.setView([yo.lat, yo.lng], Math.max(map.getZoom(), 14), { animate: true });
+      if (rec) anotarPunto(yo);
+    }, e => { toast(errGps(e).message); if (e.code === 1) { siguiendo = false; pintarSeguir(); } },
+    { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
+  } else if (!hace && vigia != null) { navigator.geolocation.clearWatch(vigia); vigia = null; }
+}
+function pintarSeguir() {
+  const b = $('#bLocate'); b.setAttribute('aria-pressed', siguiendo);
+  b.setAttribute('aria-label', siguiendo ? 'Dejar de seguir mi posición' : 'Seguir mi posición en el mapa');
+}
+$('#bLocate').onclick = () => {
+  siguiendo = !siguiendo; pintarSeguir(); vigilar();
+  if (siguiendo) { toast('Siguiendo tu posición'); if (yo) map.flyTo([yo.lat, yo.lng], Math.max(map.getZoom(), 14), { duration: .7 }); }
 };
+// Si mueves el mapa con el dedo, deja de seguirte (como en Google Maps).
+map.on('dragstart', () => { if (siguiendo) { siguiendo = false; pintarSeguir(); vigilar(); } });
+
+/* ---------- Grabar ruta en directo ---------- */
+let rec = store.get('rec', null), recLinea = null, recReloj = null, bloqueo = null;
+const fmtKm = km => km < 10 ? km.toFixed(1).replace('.', ',') : Math.round(km).toString();
+const fmtT = ms => { const m = Math.floor(ms / 60000); return Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0'); };
+function anotarPunto(p) {
+  if (p.acc > 60) return;                                   // descarta lecturas malas
+  const ult = rec.puntos[rec.puntos.length - 1];
+  if (ult) { const d = distKm({ lat: ult[0], lng: ult[1] }, p); if (d < .012) return; rec.km += d; }
+  rec.puntos.push([+p.lat.toFixed(6), +p.lng.toFixed(6), Date.now()]);
+  store.set('rec', rec);
+  if (recLinea) recLinea.addLatLng([p.lat, p.lng]);
+  pintarRec();
+}
+async function noApagar() {
+  try { if ('wakeLock' in navigator && rec && document.visibilityState === 'visible') bloqueo = await navigator.wakeLock.request('screen'); } catch {}
+}
+document.addEventListener('visibilitychange', () => { if (rec && !document.hidden) noApagar(); });
+function pintarRec() {
+  const h = $('#recHud'), b = $('#bRec');
+  b.setAttribute('aria-pressed', !!rec);
+  b.setAttribute('aria-label', rec ? 'Grabando ruta' : 'Grabar ruta');
+  h.hidden = !rec;
+  if (rec) $('#recDatos').textContent = `${fmtKm(rec.km)} km · ${fmtT(Date.now() - rec.inicio)}`;
+}
+function empezarRec(reanudar) {
+  if (!reanudar) rec = { inicio: Date.now(), km: 0, puntos: [] };
+  store.set('rec', rec);
+  recLinea = L.polyline(rec.puntos.map(p => [p[0], p[1]]), { color: '#e2683c', weight: 6, opacity: .95 }).addTo(map);
+  siguiendo = true; pintarSeguir(); vigilar(); noApagar();
+  clearInterval(recReloj); recReloj = setInterval(pintarRec, 15000);
+  pintarRec();
+  if (!reanudar) toast('Grabando ruta. Deja la pantalla encendida.');
+}
+function pararRec() {
+  const r = rec; rec = null; store.set('rec', null);
+  clearInterval(recReloj); vigilar(); pintarRec();
+  try { bloqueo && bloqueo.release(); } catch {}
+  if (recLinea) { recLinea.remove(); recLinea = null; }
+  return r;
+}
+$('#bRec').onclick = () => {
+  if (!rec) return empezarRec(false);
+  abrir(`${cab('Ruta en marcha')}
+    <p class="text-arena-200">Llevas <b class="text-oro-400">${fmtKm(rec.km)} km</b> en <b class="text-oro-400">${fmtT(Date.now() - rec.inicio)}</b> con ${rec.puntos.length} puntos.</p>
+    <div class="grid gap-2 mt-5">
+      <button class="btn-main" data-r="fin">Terminar y guardar</button>
+      <button class="btn-sec" data-a="cerrar">Seguir grabando</button>
+      <button class="btn-peligro" data-r="tirar">Descartar ruta</button></div>`);
+  sheet.querySelector('[data-r=fin]').onclick = () => {
+    const r = pararRec();
+    if (r.puntos.length < 2) { cerrar(); return toast('La ruta es demasiado corta para guardarla'); }
+    const tr = simplificar(r.puntos.map(p => [p[0], p[1]]), .00008);
+    const ini = new Date(r.inicio);
+    formulario({ id: uid(), nombre: 'Ruta del ' + ini.toLocaleDateString('es-ES', { day: 'numeric', month: 'long' }), categoria: 'ruta', estado: 'visitado',
+      descripcion: `${fmtKm(r.km)} km en ${fmtT(r.puntos[r.puntos.length - 1][2] - r.inicio)} h.`, fotos: [], trazado: tr,
+      autor: store.get('autor', ''), lat: tr[0][0], lng: tr[0][1], creado: ini.toISOString(), visitado: ini.toISOString() });
+    map.fitBounds(L.latLngBounds(tr), { padding: [40, 40] });
+  };
+  const t = sheet.querySelector('[data-r=tirar]');
+  t.onclick = () => { if (!t.dataset.ok) { t.dataset.ok = 1; t.textContent = '¿Seguro? Toca otra vez'; return; } pararRec(); cerrar(); toast('Ruta descartada'); };
+};
+// Quita puntos que sobran en tramos rectos (Douglas-Peucker) para que la ruta pese poco.
+function simplificar(pts, tol) {
+  if (pts.length < 3) return pts;
+  const dist = (p, a, b) => { const dx = b[1] - a[1], dy = b[0] - a[0], l = dx * dx + dy * dy;
+    let t = l ? ((p[1] - a[1]) * dx + (p[0] - a[0]) * dy) / l : 0; t = Math.max(0, Math.min(1, t));
+    return Math.hypot(p[1] - a[1] - t * dx, p[0] - a[0] - t * dy); };
+  const keep = new Uint8Array(pts.length); keep[0] = keep[pts.length - 1] = 1;
+  const pila = [[0, pts.length - 1]];
+  while (pila.length) {
+    const [i, j] = pila.pop(); let max = 0, k = -1;
+    for (let m = i + 1; m < j; m++) { const d = dist(pts[m], pts[i], pts[j]); if (d > max) { max = d; k = m; } }
+    if (max > tol) { keep[k] = 1; pila.push([i, k], [k, j]); }
+  }
+  return pts.filter((_, i) => keep[i]);
+}
+
+/* ---------- Buscador: tus sitios + pueblos, carreteras y lugares ---------- */
+const buscaBox = $('#busca'), buscaIn = $('#buscaIn'), buscaRes = $('#buscaRes');
+let buscaT = null, buscaN = 0, buscaMarca = null;
+function abrirBusca() { buscaBox.hidden = false; buscaIn.value = ''; buscaRes.innerHTML = ''; setTimeout(() => buscaIn.focus(), 50); }
+function cerrarBusca() { buscaBox.hidden = true; buscaIn.blur(); }
+$('#bBusca').onclick = abrirBusca;
+$('#buscaX').onclick = cerrarBusca;
+const tipoLugar = p => {
+  const k = p.osm_key, v = p.osm_value;
+  if (k === 'highway') return 'Carretera';
+  if (k === 'place') return { city: 'Ciudad', town: 'Pueblo', village: 'Pueblo', hamlet: 'Aldea', locality: 'Paraje' }[v] || 'Lugar';
+  if (k === 'natural') return { peak: 'Pico', water: 'Agua', spring: 'Fuente' }[v] || 'Naturaleza';
+  if (k === 'tourism') return v === 'viewpoint' ? 'Mirador' : 'Turismo';
+  if (k === 'historic') return 'Monumento';
+  if (k === 'amenity') return { fuel: 'Gasolinera', restaurant: 'Restaurante', cafe: 'Café', bar: 'Bar' }[v] || 'Servicio';
+  return 'Lugar';
+};
+buscaIn.addEventListener('input', () => {
+  clearTimeout(buscaT);
+  const q = buscaIn.value.trim();
+  const propios = q ? items.filter(i => (i.nombre + ' ' + i.descripcion).toLowerCase().includes(q.toLowerCase())).slice(0, 5) : [];
+  const fila = (attrs, icono, t, sub) => `<button class="w-full flex items-center gap-3 px-3 py-2.5 text-left rounded-xl hover:bg-cuero-700 active:bg-cuero-700" ${attrs}>${icono}
+    <span class="flex-1"><b class="block font-semibold leading-tight break-words">${t}</b><small class="text-arena-400">${sub}</small></span></button>`;
+  const htmlPropios = propios.map(i => fila(`data-id="${esc(i.id)}"`, medalla(i.categoria, i.estado, 'w-9 h-9'), esc(i.nombre), 'Tu sitio · ' + CATS[i.categoria])).join('');
+  buscaRes.innerHTML = htmlPropios + (q.length > 1 ? '<p class="px-3 py-2 text-sm text-arena-400">Buscando en el mapa…</p>' : '');
+  if (q.length < 2) return;
+  buscaT = setTimeout(async () => {
+    const n = ++buscaN, c = yo || map.getCenter();
+    try {
+      const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=8&lat=${c.lat.toFixed(3)}&lon=${c.lng.toFixed(3)}&location_bias_scale=0.3`);
+      const fs = (await r.json()).features || [];
+      if (n !== buscaN) return;
+      buscaRes.innerHTML = htmlPropios + (fs.length ? fs.map((f, i) => { const p = f.properties;
+        const sub = [tipoLugar(p), p.city !== p.name ? p.city : '', p.county || p.state, p.country !== 'España' ? p.country : ''].filter(Boolean).map(esc).join(' · ');
+        return fila(`data-g="${i}"`, `<span class="w-9 h-9 shrink-0 grid place-items-center rounded-full bg-cuero-700 text-oro-400">${svg(p.osm_key === 'highway' ? 'carretera' : p.osm_key === 'place' ? 'pueblo' : 'otro', 'w-5 h-5')}</span>`, esc(p.name || p.street || q), sub);
+      }).join('') : '<p class="px-3 py-2 text-sm text-arena-400">No aparece nada con ese nombre.</p>');
+      buscaRes._fs = fs;
+    } catch { if (n === buscaN) buscaRes.innerHTML = htmlPropios + '<p class="px-3 py-2 text-sm text-oxido-400">Sin conexión para buscar en el mapa.</p>'; }
+  }, 350);
+});
+buscaRes.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  cerrarBusca(); siguiendo = false; pintarSeguir(); vigilar();
+  if (b.dataset.id) return verSitio(b.dataset.id);
+  const f = buscaRes._fs[+b.dataset.g], [lng, lat] = f.geometry.coordinates, ext = f.properties.extent;
+  if (ext) map.flyToBounds([[ext[1], ext[0]], [ext[3], ext[2]]], { padding: [30, 30], maxZoom: 15, duration: .9 });
+  else map.flyTo([lat, lng], 14, { duration: .9 });
+  if (buscaMarca) buscaMarca.remove();
+  buscaMarca = L.marker([lat, lng], { icon: L.divIcon({ className: 'busca-marca', iconSize: [26, 26] }), interactive: false }).addTo(map);
+  setTimeout(() => { buscaMarca && buscaMarca.remove(); buscaMarca = null; }, 12000);
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !buscaBox.hidden) cerrarBusca(); });
 
 /* ---------- Hoja inferior ---------- */
 const sheet = $('#sheet'), velo = $('#velo');
@@ -525,6 +681,7 @@ async function cargar() {
     catch { $('#modo').textContent = 'Sin conexión'; toast('No hay conexión con la nube'); return; }
   }
   await cargar();
+  if (rec) { empezarRec(true); toast('Seguimos grabando la ruta'); }
   if (SHARED) document.addEventListener('visibilitychange', () => { if (!document.hidden && !draft && sheet.hidden) cargar(); });
 })();
 }
