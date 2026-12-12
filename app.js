@@ -287,16 +287,42 @@ function gps() {
 }
 
 // Un único "vigilante" del GPS, encendido mientras se sigue la posición o se graba una ruta.
+// En la app de Android se usa el GPS nativo, que sigue funcionando con la pantalla apagada.
+const CAP = window.Capacitor;
+const NATIVO = !!(CAP && CAP.isNativePlatform && CAP.isNativePlatform());
+const BG = NATIVO ? (CAP.registerPlugin ? CAP.registerPlugin('BackgroundGeolocation') : CAP.Plugins.BackgroundGeolocation) : null;
 let vigia = null, siguiendo = false, primerFix = false;
+function alPunto(p) {
+  ponerYo(p);
+  if (siguiendo) { if (primerFix) { primerFix = false; map.flyTo([yo.lat, yo.lng], Math.max(map.getZoom(), 16), { duration: .8 }); } else map.panTo([yo.lat, yo.lng], { animate: true }); }
+  if (rec) anotarPunto(yo);
+}
+let bgId = null, bgModo = null, bgCola = Promise.resolve();
+function vigilarNativo() {
+  bgCola = bgCola.then(async () => {
+    const modo = rec ? 'rec' : siguiendo ? 'ver' : null;
+    if (modo === bgModo) return;
+    if (bgId) { await BG.removeWatcher({ id: bgId }).catch(() => {}); bgId = null; }
+    bgModo = modo;
+    if (!modo) return;
+    const opc = modo === 'rec'
+      ? { backgroundTitle: 'Tito Sitio está grabando tu ruta', backgroundMessage: 'Toca para volver a la app', requestPermissions: true, stale: false, distanceFilter: 10 }
+      : { requestPermissions: true, stale: false, distanceFilter: 3 };
+    bgId = await BG.addWatcher(opc, (loc, err) => {
+      if (err) {
+        if (err.code === 'NOT_AUTHORIZED') { toast('Tito Sitio necesita permiso de ubicación'); BG.openSettings(); }
+        return;
+      }
+      if (loc) alPunto({ coords: { latitude: loc.latitude, longitude: loc.longitude, accuracy: loc.accuracy, heading: loc.bearing, speed: loc.speed }, timestamp: loc.time || Date.now() });
+    });
+  }).catch(e => toast('Error del GPS: ' + e.message));
+}
 function vigilar() {
+  if (BG) return vigilarNativo();
   const hace = siguiendo || rec;
   if (hace && vigia == null && navigator.geolocation) {
-    vigia = navigator.geolocation.watchPosition(p => {
-      ponerYo(p);
-      if (siguiendo) { if (primerFix) { primerFix = false; map.flyTo([yo.lat, yo.lng], Math.max(map.getZoom(), 16), { duration: .8 }); } else map.panTo([yo.lat, yo.lng], { animate: true }); }
-      if (rec) anotarPunto(yo);
-    }, e => { toast(errGps(e).message); if (e.code === 1) { siguiendo = false; pintarSeguir(); } },
-    { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
+    vigia = navigator.geolocation.watchPosition(alPunto, e => { toast(errGps(e).message); if (e.code === 1) { siguiendo = false; pintarSeguir(); } },
+      { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
   } else if (!hace && vigia != null) { navigator.geolocation.clearWatch(vigia); vigia = null; }
 }
 function pintarSeguir() {
@@ -344,7 +370,7 @@ function empezarRec(reanudar) {
   siguiendo = true; primerFix = true; pintarSeguir(); vigilar(); noApagar();
   clearInterval(recReloj); recReloj = setInterval(pintarRec, 15000);
   pintarRec();
-  if (!reanudar) toast('Grabando ruta. Deja la pantalla encendida.');
+  if (!reanudar) toast(NATIVO ? 'Grabando ruta. Puedes bloquear el móvil.' : 'Grabando ruta. Deja la pantalla encendida.');
 }
 function pararRec() {
   const r = rec; rec = null; store.set('rec', null);
@@ -700,6 +726,7 @@ $('#bMenu').onclick = () => {
       <div class="flex flex-wrap gap-2 mt-3"><button class="btn-sec" id="sExp">Exportar copia</button><label class="btn-sec cursor-pointer">Importar copia<input type="file" accept=".json,application/json" id="sImp" class="hidden"></label></div>`)}
     ${SHARED ? caja('Traer sitios de antes', '<p class="text-sm text-arena-200 mt-1">Si guardaste sitios en este teléfono antes de activar la nube, súbelos aquí.</p><button class="btn-sec mt-3" id="sMig">Subir sitios del teléfono</button>') : ''}
     <button class="btn-sec w-full mt-3" id="sGuia">Ver cómo funciona</button>
+    ${NATIVO ? '' : caja('App de Android', '<p class="text-sm text-arena-200 mt-1">Con la app, las rutas se siguen grabando con la pantalla apagada. Descarga el archivo en el móvil, ábrelo y acepta instalar «apps de origen desconocido».</p><a class="btn-main mt-3" href="https://github.com/FranciscoLago/TitoSitio/releases/download/android/TitoSitio.apk">Descargar app (APK)</a>')}
     ${caja('Añadir a la pantalla de inicio', '<p class="text-sm text-arena-200 mt-1">En Android: menú ⋮ del navegador y «Añadir a pantalla de inicio». En iPhone: botón Compartir y «Añadir a pantalla de inicio». Se abrirá como una app.</p>')}
     <p class="text-xs text-arena-400 mt-4">Mapas de OpenStreetMap, OpenTopoMap y Esri. Cambia el estilo con el botón de capas.</p>`);
   $('#sGuia').onclick = guia;
@@ -747,7 +774,7 @@ function guia() {
       ${paso(s('<path d="M12 5v14M5 12h14"/>'), 'Marcar sitio aquí', 'Cuando pares, guarda el sitio donde estás: nombre, qué es, fotos y si está visitado, pendiente o para repetir.')}
       ${paso(s('<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>'), 'Lupa', 'Busca un pueblo («Archidona»), una carretera («A-461») o uno de vuestros sitios y el mapa vuela hasta ahí.')}
       ${paso(s('<path d="M3 11l18-8-8 18-2-8z"/>'), 'Seguirme', 'El mapa te sigue en directo mientras vas. Si lo mueves con el dedo, deja de seguirte.')}
-      ${paso(s('<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.5" fill="currentColor"/>'), 'Grabar', 'Graba la ruta mientras conduces. Al terminar la guardas con nombre y fotos. Deja la pantalla encendida.')}
+      ${paso(s('<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.5" fill="currentColor"/>'), 'Grabar', 'Graba la ruta mientras conduces. Al terminar la guardas con nombre y fotos. En la web, deja la pantalla encendida; en la app de Android puedes bloquear el móvil.')}
       ${paso(s('<path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>'), 'Lista', 'Todos vuestros sitios, del más cercano al más lejano.')}
       ${paso(s('<path d="M3 7l9-4 9 4-9 4z"/><path d="m3 12 9 4 9-4M3 17l9 4 9-4"/>'), 'Capas (arriba a la derecha)', 'Cambia entre el mapa del oeste, relieve, callejero o satélite.')}
       ${paso(svg('repetir'), 'Botones de colores de arriba', 'Muestran u ocultan los sitios por estado. «Tipos» filtra por miradores, ventas, gasolineras…')}

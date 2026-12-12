@@ -1,0 +1,16 @@
+{
+  "appId": "net.titositio.app",
+  "appName": "Tito Sitio",
+  "webDir": "www",
+  "server": {
+    "url": "https://franciscolago.github.io/TitoSitio/",
+    "allowNavigation": [
+      "franciscolago.github.io",
+      "*.supabase.co"
+    ]
+  },
+  "android": {
+    "backgroundColor": "#120e0b",
+    "useLegacyBridge": true
+  }
+}

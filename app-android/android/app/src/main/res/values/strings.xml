@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Tito Sitio</string>
+    <string name="title_activity_main">Tito Sitio</string>
+    <string name="package_name">net.titositio.app</string>
+    <string name="custom_url_scheme">net.titositio.app</string>
+    <string name="capacitor_background_geolocation_notification_channel_name">Grabación de rutas</string>
+    <string name="capacitor_background_geolocation_notification_color">#CF4F24</string>
+</resources>
