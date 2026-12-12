@@ -195,7 +195,9 @@ async function prepararOeste() {
   gl.on('error', e => console.warn('Mapa del oeste:', e.error && e.error.message));
   try {
     if (!estiloOeste) { const r = await fetch(ESTILO); if (!r.ok) throw new Error(r.status); estiloOeste = western(await r.json()); }
-    gl.once('idle', () => { gl.resize(); capaOeste._update && capaOeste._update(); });
+    const sincronizar = () => { const c = map.getCenter(); gl.resize(); gl.jumpTo({ center: [c.lng, c.lat], zoom: map.getZoom() - 1 }); gl.triggerRepaint(); };
+    gl.once('styledata', () => setTimeout(sincronizar, 50));
+    gl.once('idle', sincronizar);
     gl.setStyle(estiloOeste, { diff: false });
   } catch (e) {
     console.warn('Mapa del oeste no disponible', e);
