@@ -1,0 +1,59 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root { --top: env(safe-area-inset-top, 0px); --bot: env(safe-area-inset-bottom, 0px); color-scheme: dark; }
+  html, body { height: 100%; }
+  [hidden] { display: none !important; }
+  body { @apply bg-cuero-950 text-arena-50 font-sans antialiased overflow-hidden; -webkit-tap-highlight-color: transparent; }
+  :focus-visible { @apply outline outline-2 outline-offset-2 outline-oro-400; }
+}
+
+@layer components {
+  .vidrio { @apply bg-cuero-900/85 backdrop-blur-md border border-arena-300/15 shadow-[0_10px_30px_-10px_rgba(0,0,0,.7)]; }
+  .btn { @apply inline-flex items-center justify-center gap-2 min-h-[46px] px-4 rounded-xl font-semibold transition active:scale-[.97] disabled:opacity-60; }
+  .btn-main { @apply btn bg-oxido-500 text-white hover:bg-oxido-400 shadow-[0_6px_18px_-6px_rgba(207,79,36,.8)]; }
+  .btn-sec { @apply btn bg-cuero-700 text-arena-100 hover:bg-cuero-600 border border-arena-300/15; }
+  .btn-peligro { @apply btn bg-transparent text-oxido-400 border border-oxido-500/60 hover:bg-oxido-500/10; }
+  .campo { @apply w-full min-h-[50px] rounded-xl bg-cuero-950/70 border border-arena-300/20 px-4 py-3 text-base text-arena-50 placeholder:text-arena-400/70 focus:border-oro-400 focus:ring-2 focus:ring-oro-400/30 outline-none transition; }
+  .etiqueta { @apply block font-tit uppercase tracking-wider text-sm text-arena-300 mt-5 mb-2; }
+  .chip { @apply shrink-0 inline-flex items-center gap-2 h-10 pl-1.5 pr-3.5 rounded-full text-sm font-semibold vidrio transition active:scale-95; }
+  .chip[aria-pressed="false"] { @apply opacity-45 saturate-0; }
+  .redondo { @apply grid place-items-center w-12 h-12 rounded-full vidrio text-arena-100 transition active:scale-90; }
+}
+
+/* Mapa */
+.leaflet-container { font: inherit; background: #2a2119; }
+.capa-juego { filter: sepia(.55) saturate(.9) contrast(1.08) brightness(.92) hue-rotate(-10deg); }
+.leaflet-control-attribution { font-size: 10px; background: rgba(18,14,11,.7) !important; color: #cdb07a !important; }
+.leaflet-control-attribution a { color: #e8b65a !important; }
+.leaflet-top.leaflet-right { top: calc(var(--top) + 122px); }
+.leaflet-control-layers { background: rgba(27,21,17,.9) !important; color: #fbf4e4; border: 1px solid rgba(205,176,122,.2) !important; border-radius: 14px !important; backdrop-filter: blur(8px); }
+.leaflet-control-layers-toggle { width: 44px !important; height: 44px !important; filter: invert(.9) sepia(.4); }
+.leaflet-control-layers label { min-height: 36px; display: flex; align-items: center; }
+#map::after { content: ""; position: absolute; inset: 0; z-index: 400; pointer-events: none; box-shadow: inset 0 0 120px 30px rgba(18,14,11,.75); }
+
+/* Pines estilo mapa de juego */
+.pin { background: none; border: 0; }
+.pin .cuerpo { position: relative; width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; color: #fbf4e4;
+  background: radial-gradient(circle at 35% 30%, #3a2c22, #120e0b 75%); border: 3px solid var(--c);
+  box-shadow: 0 0 0 2px #120e0b, 0 6px 14px rgba(0,0,0,.6), inset 0 0 10px rgba(0,0,0,.6); }
+.pin .cuerpo::after { content: ""; position: absolute; bottom: -9px; left: 50%; width: 12px; height: 12px; background: var(--c);
+  transform: translateX(-50%) rotate(45deg); border-radius: 2px; z-index: -1; box-shadow: 2px 2px 4px rgba(0,0,0,.5); }
+.pin svg { width: 22px; height: 22px; filter: drop-shadow(0 1px 1px #000); }
+.pin .nombre { position: absolute; left: 50%; top: 52px; transform: translateX(-50%); white-space: nowrap; max-width: 170px; overflow: hidden; text-overflow: ellipsis;
+  font: 600 13px/1 "Barlow Condensed", sans-serif; letter-spacing: .02em; color: #fbf4e4; background: rgba(18,14,11,.85); border: 1px solid rgba(205,176,122,.3);
+  padding: 4px 7px; border-radius: 7px; }
+.pin.nuevo .cuerpo { animation: caer .55s cubic-bezier(.3,1.4,.5,1) both; }
+.pin.marcado .cuerpo { transform: scale(1.18); transition: transform .2s; }
+.yo { width: 20px; height: 20px; border-radius: 50%; background: #e8b65a; border: 3px solid #fff; box-shadow: 0 0 0 0 rgba(232,182,90,.6); animation: pulsoYo 2s infinite; }
+@keyframes caer { 0% { opacity: 0; transform: translateY(-40px) scale(.6); } 60% { opacity: 1; transform: translateY(4px) scale(1.05); } 100% { transform: none; } }
+@keyframes pulsoYo { 0% { box-shadow: 0 0 0 0 rgba(232,182,90,.6); } 100% { box-shadow: 0 0 0 18px rgba(232,182,90,0); } }
+
+.galeria { scroll-snap-type: x mandatory; scrollbar-width: none; }
+.galeria::-webkit-scrollbar, .sinbarra::-webkit-scrollbar { display: none; }
+.sinbarra { scrollbar-width: none; }
+.galeria img { scroll-snap-align: center; }
+
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }

@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Tito Sitio</title>
+<meta name="description" content="Mapa privado de sitios, carreteras y rutas en moto.">
+<meta name="theme-color" content="#120e0b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Tito Sitio">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rye&family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700&display=swap">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="map" class="fixed inset-0" role="application" aria-label="Mapa de sitios"></div>
+
+<!-- Cabecera -->
+<header class="fixed z-[500] left-3 right-3 top-[calc(var(--top)+10px)] vidrio rounded-2xl flex items-center gap-2 pl-3 pr-2 py-2 animate-aparecer">
+  <div class="grid place-items-center w-10 h-10 rounded-xl bg-gradient-to-br from-oxido-500 to-oxido-600 shadow-inner">
+    <svg viewBox="0 0 24 24" class="w-6 h-6" fill="none" stroke="#fbf4e4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s7-7.5 7-12.5a7 7 0 0 0-14 0C5 14.5 12 22 12 22z"/><path d="M12 6.5l1 2.2 2.4.3-1.8 1.6.5 2.4-2.1-1.2-2.1 1.2.5-2.4-1.8-1.6 2.4-.3z" fill="#fbf4e4" stroke="none"/></svg>
+  </div>
+  <div class="flex-1 leading-none">
+    <h1 class="font-logo text-[22px] text-arena-100 tracking-wide">Tito Sitio</h1>
+    <p id="modo" class="font-tit text-xs uppercase tracking-[.14em] text-arena-400 mt-1">Cargando…</p>
+  </div>
+  <button id="bList" class="btn-sec !min-h-[44px] !px-3" aria-label="Lista de sitios">
+    <svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></svg><span class="hidden min-[380px]:inline">Lista</span>
+  </button>
+  <button id="bMenu" class="btn-sec !min-h-[44px] !px-3" aria-label="Ajustes">
+    <svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/></svg>
+  </button>
+</header>
+
+<!-- Filtros -->
+<nav id="chips" class="fixed z-[450] left-0 right-0 top-[calc(var(--top)+74px)] flex gap-2 px-3 py-2 overflow-x-auto sinbarra" aria-label="Filtros"></nav>
+
+<!-- Botones flotantes -->
+<button id="bLocate" class="redondo fixed z-[460] right-4 bottom-[calc(var(--bot)+108px)]" aria-label="Centrar en mi posición">
+  <svg viewBox="0 0 24 24" class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M3 11l18-8-8 18-2-8z"/></svg>
+</button>
+<button id="bAdd" class="fixed z-[460] left-1/2 -translate-x-1/2 bottom-[calc(var(--bot)+30px)] whitespace-nowrap btn-main !min-h-[60px] !px-7 !rounded-full text-lg font-tit uppercase tracking-wider animate-onda">
+  <svg viewBox="0 0 24 24" class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Marcar sitio aquí
+</button>
+
+<!-- Aviso al tocar el mapa -->
+<div id="hint" hidden class="fixed z-[470] left-3 right-3 bottom-[calc(var(--bot)+16px)] vidrio rounded-2xl p-3 flex flex-wrap items-center gap-2 animate-aparecer">
+  <p id="hintTxt" class="flex-1 basis-52 font-semibold"></p>
+  <div id="hintBtns" class="flex gap-2"></div>
+</div>
+
+<div id="velo" hidden class="fixed inset-0 z-[550] bg-black/50 backdrop-blur-[2px] animate-aparecer"></div>
+<section id="sheet" hidden aria-live="polite"
+  class="fixed z-[600] inset-x-0 bottom-0 mx-auto max-w-2xl max-h-[88vh] overflow-y-auto overscroll-contain sinbarra rounded-t-3xl bg-cuero-900 border-t border-arena-300/20 px-5 pb-[calc(var(--bot)+24px)] shadow-[0_-20px_50px_-10px_rgba(0,0,0,.8)] animate-subir"></section>
+<div id="toast" role="status" class="fixed z-[900] left-1/2 -translate-x-1/2 top-[calc(var(--top)+128px)] vidrio rounded-xl px-4 py-2.5 font-semibold text-center max-w-[90vw] opacity-0 -translate-y-2 pointer-events-none transition duration-300"></div>
+
+<script src="vendor/leaflet/leaflet.js"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

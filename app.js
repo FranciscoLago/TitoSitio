@@ -1,0 +1,530 @@
+/* Tito Sitio: mapa privado de sitios para rutas en moto. */
+{
+const CFG = window.TITO_CONFIG || {};
+const SHARED = !!(CFG.supabaseUrl && CFG.supabaseKey);
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem('tito.' + k)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('tito.' + k, JSON.stringify(v)); } catch {} }
+};
+
+/* ---------- Iconos y tipos ---------- */
+const ICO = {
+  carretera: '<path d="M7 21v-3a4 4 0 0 1 4-4h2a4 4 0 0 0 4-4V3"/><path d="M14 6l3-3 3 3"/>',
+  ruta: '<path d="M3 19c4 0 4-6 9-6s5 6 9 6"/><path d="M12 13V4l5 2.5L12 9"/>',
+  mirador: '<circle cx="7" cy="15" r="3.5"/><circle cx="17" cy="15" r="3.5"/><path d="M10.5 15h3M4.5 12.5 7 6h3l.5 6M19.5 12.5 17 6h-3l-.5 6"/>',
+  comida: '<path d="M7 3v18M4.5 3v5a2.5 2.5 0 0 0 5 0V3M17 21V3c-2.5 1-4 4-4 9h4"/>',
+  cafe: '<path d="M4 9h12v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM16 11h1.5a2.5 2.5 0 0 1 0 5H16M8 3c-.8 1 .8 2 0 3M12 3c-.8 1 .8 2 0 3"/>',
+  gasolinera: '<path d="M4 21V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16M3 21h12M4 10h10M14 8l3 2v7a1.5 1.5 0 0 0 3 0V8l-3-3"/>',
+  pueblo: '<path d="M3 21V11l5-4 5 4v10M13 21v-7l4-3 4 3v7M2 21h20M7 21v-4h2v4"/>',
+  agua: '<path d="M12 3s6 7 6 11a6 6 0 0 1-12 0c0-4 6-11 6-11z"/><path d="M9 14.5a3 3 0 0 0 3 3"/>',
+  naturaleza: '<path d="M12 3l5 7h-3l4 6H6l4-6H7zM12 16v5"/>',
+  monumento: '<path d="M4 21V8h3v3h3V8h4v3h3V8h3v13zM10 21v-4a2 2 0 0 1 4 0v4"/>',
+  dormir: '<path d="M2 20h20M4 20 12 5l8 15M9.5 20 12 14l2.5 6"/>',
+  taller: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z"/>',
+  peligro: '<path d="M12 3 2 20h20zM12 10v4M12 17v.5"/>',
+  foto: '<path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.5"/>',
+  otro: '<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/>',
+  visitado: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  porvisitar: '<path d="M6 21V4M6 4h11l-2.5 4L17 12H6"/>',
+  repetir: '<path d="M17.5 9A6.5 6.5 0 1 0 18 14.5M18 4v5h-5"/>'
+};
+const CATS = {
+  carretera: 'Carretera de curvas', ruta: 'Ruta', mirador: 'Mirador', comida: 'Venta o restaurante', cafe: 'Parada de café',
+  gasolinera: 'Gasolinera', pueblo: 'Pueblo', agua: 'Río, fuente o cascada', naturaleza: 'Naturaleza', monumento: 'Castillo o monumento',
+  dormir: 'Dormir', taller: 'Taller', peligro: 'Ojo, peligro', foto: 'Sitio para foto', otro: 'Otro'
+};
+const ESTADOS = {
+  porvisitar: { n: 'Por visitar', c: '#e8b65a' },
+  visitado: { n: 'Visitado', c: '#8fae73' },
+  repetir: { n: 'Para repetir', c: '#e2683c' }
+};
+const svg = (k, cls = 'w-5 h-5') => `<svg viewBox="0 0 24 24" class="${cls}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICO[k] || ICO.otro}</svg>`;
+const medalla = (cat, est, cls = 'w-9 h-9') => `<span class="${cls} shrink-0 grid place-items-center rounded-full bg-cuero-950 text-arena-50 ring-2" style="--tw-ring-color:${ESTADOS[est].c}">${svg(cat, 'w-[55%] h-[55%]')}</span>`;
+
+// Convierte sitios del borrador anterior (un solo campo "tipo")
+function normalizar(it) {
+  if (!it.estado) {
+    if (it.tipo === 'ruta') { it.categoria = 'carretera'; it.estado = 'porvisitar'; }
+    else { it.estado = ESTADOS[it.tipo] ? it.tipo : 'porvisitar'; it.categoria = 'otro'; }
+  }
+  if (!CATS[it.categoria]) it.categoria = 'otro';
+  if (!ESTADOS[it.estado]) it.estado = 'porvisitar';
+  it.fotos = it.fotos || [];
+  return it;
+}
+
+/* ---------- Guardado en el teléfono ---------- */
+const Local = {
+  _db: null,
+  open() {
+    if (this._db) return Promise.resolve(this._db);
+    return new Promise((res, rej) => {
+      const r = indexedDB.open('titositio', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('sitios', { keyPath: 'id' });
+      r.onsuccess = () => res(this._db = r.result);
+      r.onerror = () => rej(r.error);
+    });
+  },
+  async run(mode, fn) {
+    const db = await this.open();
+    return new Promise((res, rej) => { const r = fn(db.transaction('sitios', mode).objectStore('sitios')); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+  },
+  async list() { return (await this.run('readonly', s => s.getAll())).map(normalizar); },
+  save(it) { return this.run('readwrite', s => s.put(it)); },
+  remove(id) { return this.run('readwrite', s => s.delete(id)); }
+};
+
+/* ---------- Guardado compartido (Supabase, privado con contraseña) ---------- */
+// Las fotos van a un almacén privado; en el sitio se guarda "sb:ruta" y se pide un enlace temporal para verlas.
+const verFoto = {};
+const Remote = {
+  sb: null,
+  async init() {
+    await new Promise((res, rej) => { const s = document.createElement('script');
+      s.src = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js'; s.onload = res; s.onerror = rej; document.head.append(s); });
+    this.sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey);
+    const { data } = await this.sb.auth.getSession();
+    return data.session;
+  },
+  async login(email, password) { const { error } = await this.sb.auth.signInWithPassword({ email, password }); if (error) throw error; },
+  async logout() { await this.sb.auth.signOut(); },
+  async firmar(lista) {
+    const paths = [...new Set(lista.flatMap(i => i.fotos).filter(f => f.startsWith('sb:') && !verFoto[f]).map(f => f.slice(3)))];
+    if (!paths.length) return;
+    const { data } = await this.sb.storage.from('fotos').createSignedUrls(paths, 60 * 60 * 24 * 7);
+    (data || []).forEach(d => { if (d.signedUrl) verFoto['sb:' + d.path] = d.signedUrl; });
+  },
+  async list() {
+    const { data, error } = await this.sb.from('sitios').select('*'); if (error) throw error;
+    const l = data.map(normalizar); await this.firmar(l); return l;
+  },
+  async subirFotos(fotos) {
+    return Promise.all(fotos.map(async f => {
+      if (!f.startsWith('data:')) return f;
+      const blob = await (await fetch(f)).blob();
+      const path = uid() + '.jpg';
+      const { error } = await this.sb.storage.from('fotos').upload(path, blob, { contentType: 'image/jpeg' });
+      if (error) throw error;
+      verFoto['sb:' + path] = f;
+      return 'sb:' + path;
+    }));
+  },
+  async save(it) {
+    it.fotos = await this.subirFotos(it.fotos);
+    const { error } = await this.sb.from('sitios').upsert(it); if (error) throw error;
+  },
+  async remove(id, it) {
+    const { error } = await this.sb.from('sitios').delete().eq('id', id); if (error) throw error;
+    const paths = (it?.fotos || []).filter(f => f.startsWith('sb:')).map(f => f.slice(3));
+    if (paths.length) this.sb.storage.from('fotos').remove(paths).catch(() => {});
+  }
+};
+const DB = SHARED ? Remote : Local;
+const src = f => verFoto[f] || f;
+
+/* ---------- Estado ---------- */
+let items = [];
+let fEst = new Set(store.get('fEst', Object.keys(ESTADOS)));
+let fCat = new Set(store.get('fCat', Object.keys(CATS)));
+let yo = null, meMarker = null, draft = null, pick = null, draftLine = null, recienId = null;
+const markers = {};
+const visible = it => fEst.has(it.estado) && fCat.has(it.categoria);
+
+/* ---------- Mapa ---------- */
+const map = L.map('map', { zoomControl: false }).setView(store.get('vista', [37.89, -6.56]), store.get('zoom', 9));
+const capas = {
+  'Mapa de aventura': L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', { maxZoom: 17, className: 'capa-juego',
+    attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, SRTM | <a href="https://opentopomap.org">OpenTopoMap</a>' }),
+  'Callejero': L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }),
+  'Satélite': L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19, attribution: 'Imágenes © Esri' })
+};
+(capas[store.get('capa', 'Mapa de aventura')] || capas['Mapa de aventura']).addTo(map);
+L.control.layers(capas, null, { position: 'topright' }).addTo(map);
+map.on('baselayerchange', e => store.set('capa', e.name));
+map.on('moveend', () => { const c = map.getCenter(); store.set('vista', [c.lat, c.lng]); store.set('zoom', map.getZoom()); });
+const lineas = L.layerGroup().addTo(map);
+
+const pinIcon = (it, nuevo) => L.divIcon({
+  className: 'pin' + (nuevo ? ' nuevo' : ''), iconSize: [42, 42], iconAnchor: [21, 50],
+  html: `<div class="cuerpo" style="--c:${ESTADOS[it.estado].c}">${svg(it.categoria, '')}</div>` + (map.getZoom() >= 11 ? `<span class="nombre">${esc(it.nombre)}</span>` : '')
+});
+function pintar() {
+  Object.values(markers).forEach(m => m.remove());
+  for (const k in markers) delete markers[k];
+  lineas.clearLayers();
+  for (const it of items) {
+    if (!visible(it) || it.lat == null) continue;
+    const m = L.marker([it.lat, it.lng], { icon: pinIcon(it, it.id === recienId), title: it.nombre, riseOnHover: true }).addTo(map);
+    m.on('click', () => verSitio(it.id));
+    markers[it.id] = m;
+    if (it.trazado && it.trazado.length > 1) {
+      L.polyline(it.trazado, { color: '#120e0b', weight: 9, opacity: .55 }).addTo(lineas);
+      L.polyline(it.trazado, { color: ESTADOS[it.estado].c, weight: 5, dashArray: '12 8' }).on('click', () => verSitio(it.id)).addTo(lineas);
+    }
+  }
+  recienId = null;
+  pintarChips();
+}
+let lastZ = map.getZoom();
+map.on('zoomend', () => { const z = map.getZoom(); if ((z >= 11) !== (lastZ >= 11)) pintar(); lastZ = z; });
+
+function pintarChips() {
+  const nCat = fCat.size, total = Object.keys(CATS).length;
+  $('#chips').innerHTML = Object.entries(ESTADOS).map(([k, e], i) =>
+    `<button class="chip animate-aparecer" style="animation-delay:${i * 60}ms" data-e="${k}" aria-pressed="${fEst.has(k)}">
+      <span class="w-7 h-7 grid place-items-center rounded-full text-cuero-950" style="background:${e.c}">${svg(k, 'w-4 h-4')}</span>${e.n}
+      <b class="text-arena-400 font-tit">${items.filter(x => x.estado === k).length}</b></button>`).join('') +
+    `<button class="chip animate-aparecer" style="animation-delay:180ms" id="bCats" aria-pressed="true">
+      <span class="w-7 h-7 grid place-items-center rounded-full bg-cuero-700">${svg('otro', 'w-4 h-4')}</span>Tipos
+      <b class="text-arena-400 font-tit">${nCat === total ? 'todos' : nCat}</b></button>`;
+}
+$('#chips').addEventListener('click', e => {
+  if (e.target.closest('#bCats')) return filtroCats();
+  const b = e.target.closest('[data-e]'); if (!b) return;
+  const k = b.dataset.e; fEst.has(k) ? fEst.delete(k) : fEst.add(k);
+  store.set('fEst', [...fEst]); pintar();
+});
+function filtroCats() {
+  abrir(`${cab('Qué mostrar')}
+    <div class="flex gap-2 mb-3"><button class="btn-sec flex-1" data-c="todos">Todos</button><button class="btn-sec flex-1" data-c="ninguno">Ninguno</button></div>
+    <div class="grid grid-cols-2 gap-2" id="lcats">${Object.entries(CATS).map(([k, n]) => `
+      <button class="flex items-center gap-2 min-h-[52px] rounded-xl px-3 text-left font-semibold border transition active:scale-95 aria-pressed:bg-cuero-700 aria-pressed:border-oro-400/60 border-arena-300/15 opacity-50 aria-pressed:opacity-100"
+        data-k="${k}" aria-pressed="${fCat.has(k)}">${svg(k, 'w-5 h-5 text-oro-400')}<span class="leading-tight">${n}</span></button>`).join('')}</div>`);
+  sheet.addEventListener('click', function f(e) {
+    if (sheet.hidden) return sheet.removeEventListener('click', f);
+    const c = e.target.closest('[data-c]')?.dataset.c, k = e.target.closest('[data-k]')?.dataset.k;
+    if (c === 'todos') fCat = new Set(Object.keys(CATS)); else if (c === 'ninguno') fCat = new Set();
+    else if (k) fCat.has(k) ? fCat.delete(k) : fCat.add(k); else return;
+    store.set('fCat', [...fCat]); pintar();
+    sheet.querySelectorAll('[data-k]').forEach(b => b.setAttribute('aria-pressed', fCat.has(b.dataset.k)));
+  });
+}
+
+/* ---------- GPS ---------- */
+function gps() {
+  return new Promise((res, rej) => {
+    if (!navigator.geolocation) return rej(new Error('Este navegador no da la ubicación'));
+    navigator.geolocation.getCurrentPosition(p => {
+      yo = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy };
+      if (!meMarker) meMarker = L.marker([yo.lat, yo.lng], { icon: L.divIcon({ className: 'yo', iconSize: [20, 20] }), interactive: false, zIndexOffset: 1000 }).addTo(map);
+      else meMarker.setLatLng([yo.lat, yo.lng]);
+      res(yo);
+    }, err => rej(new Error(err.code === 1 ? 'Sin permiso para usar la ubicación' : 'No se pudo obtener la ubicación')),
+    { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 });
+  });
+}
+$('#bLocate').onclick = async () => {
+  try { const p = await gps(); map.flyTo([p.lat, p.lng], Math.max(map.getZoom(), 13), { duration: .8 }); } catch (e) { toast(e.message); }
+};
+
+/* ---------- Hoja inferior ---------- */
+const sheet = $('#sheet'), velo = $('#velo');
+function abrir(html) {
+  sheet.innerHTML = '<div class="w-12 h-1.5 rounded-full bg-arena-300/30 mx-auto mt-2.5 mb-1"></div>' + html;
+  sheet.hidden = false; velo.hidden = false; sheet.scrollTop = 0;
+  sheet.classList.remove('animate-subir'); void sheet.offsetWidth; sheet.classList.add('animate-subir');
+}
+function cerrar() { sheet.hidden = true; velo.hidden = true; }
+velo.onclick = cerrar;
+const cab = t => `<div class="sticky -top-px z-10 bg-cuero-900 flex items-start gap-3 pt-2 pb-3">
+  <h2 class="flex-1 font-tit font-bold text-[28px] leading-tight text-arena-50 break-words">${t}</h2>
+  <button class="redondo !w-11 !h-11 shrink-0" data-a="cerrar" aria-label="Cerrar"><svg viewBox="0 0 24 24" class="w-5 h-5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>`;
+sheet.addEventListener('click', e => { if (e.target.closest('[data-a=cerrar]')) cerrar(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !sheet.hidden && velo.onclick) cerrar(); });
+
+let tt;
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.classList.remove('opacity-0', '-translate-y-2');
+  clearTimeout(tt); tt = setTimeout(() => t.classList.add('opacity-0', '-translate-y-2'), 3200);
+}
+const fecha = s => s ? new Date(s).toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+function distKm(a, b) {
+  const r = x => x * Math.PI / 180, dLa = r(b.lat - a.lat), dLo = r(b.lng - a.lng);
+  const h = Math.sin(dLa / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(dLo / 2) ** 2;
+  return 12742 * Math.asin(Math.sqrt(h));
+}
+const distTxt = it => yo && it.lat != null ? (d => d < 1 ? Math.round(d * 1000) + ' m' : d.toFixed(d < 10 ? 1 : 0).replace('.', ',') + ' km')(distKm(yo, it)) : '';
+
+/* ---------- Ficha de un sitio ---------- */
+function verSitio(id) {
+  const it = items.find(i => i.id === id); if (!it) return;
+  if (it.lat != null) map.flyTo([it.lat, it.lng], Math.max(map.getZoom(), 12), { duration: .6 });
+  const e = ESTADOS[it.estado], d = distTxt(it);
+  abrir(`${cab(esc(it.nombre))}
+    <div class="flex flex-wrap items-center gap-2 animate-aparecer">
+      <span class="inline-flex items-center gap-1.5 rounded-full pl-1 pr-3 py-1 text-sm font-bold text-cuero-950" style="background:${e.c}"><span class="grid place-items-center w-6 h-6">${svg(it.estado, 'w-4 h-4')}</span>${e.n}</span>
+      <span class="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-sm font-semibold bg-cuero-700 text-arena-100">${svg(it.categoria, 'w-4 h-4 text-oro-400')}${CATS[it.categoria]}</span>
+    </div>
+    <p class="text-sm text-arena-400 mt-3">${it.autor ? 'Marcado por <b class="text-arena-200">' + esc(it.autor) + '</b> · ' : ''}${fecha(it.creado)}${d ? ' · a ' + d + ' de ti' : ''}</p>
+    ${it.fotos.length ? `<div class="galeria flex gap-3 overflow-x-auto -mx-5 px-5 mt-4">${it.fotos.map(f => `<img src="${esc(src(f))}" alt="Foto de ${esc(it.nombre)}" loading="lazy" class="shrink-0 w-[85%] max-w-md aspect-[4/3] object-cover rounded-2xl border border-arena-300/20">`).join('')}</div>` : ''}
+    <p class="mt-4 text-[17px] leading-relaxed whitespace-pre-wrap break-words text-arena-100">${it.descripcion ? esc(it.descripcion) : '<span class="text-arena-400">Sin descripción.</span>'}</p>
+    ${it.trazado && it.trazado.length > 1 ? `<p class="text-sm text-arena-400 mt-2">Trazado dibujado con ${it.trazado.length} puntos.</p>` : ''}
+    <div class="grid grid-cols-2 gap-2 mt-6">
+      ${it.lat != null ? `<a class="btn-main col-span-2" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${it.lat},${it.lng}">${svg('carretera')}Cómo llegar</a>` : ''}
+      ${it.estado !== 'visitado' ? `<button class="btn-sec col-span-2" data-a="visto">${svg('visitado')}Ya he estado aquí</button>` : ''}
+      <button class="btn-sec" data-a="editar">Editar</button>
+      <button class="btn-peligro" data-a="borrar">Borrar</button>
+    </div>`);
+  const visto = sheet.querySelector('[data-a=visto]');
+  if (visto) visto.onclick = () => guardar({ ...it, estado: 'visitado', visitado: new Date().toISOString() }, 'Marcado como visitado').then(ok => ok && verSitio(it.id));
+  sheet.querySelector('[data-a=editar]').onclick = () => formulario(structuredClone(it));
+  const bb = sheet.querySelector('[data-a=borrar]');
+  bb.onclick = async () => {
+    if (!bb.dataset.ok) { bb.dataset.ok = 1; bb.textContent = '¿Seguro? Toca otra vez'; return; }
+    try { await DB.remove(it.id, it); items = items.filter(i => i.id !== it.id); pintar(); cerrar(); toast('Sitio borrado'); }
+    catch (err) { toast('No se pudo borrar: ' + err.message); }
+  };
+}
+
+async function guardar(it, msg) {
+  it.actualizado = new Date().toISOString();
+  try {
+    await DB.save(it);
+    items = items.filter(i => i.id !== it.id).concat(it);
+    pintar(); toast(msg); return true;
+  } catch (err) { toast('No se pudo guardar: ' + err.message); return false; }
+}
+
+/* ---------- Crear / editar ---------- */
+$('#bAdd').onclick = async () => {
+  const nuevo = { id: uid(), nombre: '', categoria: 'carretera', estado: 'porvisitar', descripcion: '', fotos: [], trazado: null, autor: store.get('autor', ''), lat: null, lng: null };
+  toast('Buscando tu ubicación…');
+  try { const p = await gps(); Object.assign(nuevo, { lat: p.lat, lng: p.lng, acc: p.acc }); map.flyTo([p.lat, p.lng], Math.max(map.getZoom(), 13), { duration: .6 }); }
+  catch (e) { const c = map.getCenter(); Object.assign(nuevo, { lat: c.lat, lng: c.lng, aprox: true }); toast(e.message + '. Coloca el punto en el mapa.'); }
+  formulario(nuevo);
+};
+
+function formulario(it) {
+  draft = it;
+  const esNuevo = !items.some(i => i.id === it.id);
+  abrir(`${cab(esNuevo ? 'Nuevo sitio' : 'Editar sitio')}
+    <form id="fSitio" autocomplete="off" class="animate-aparecer">
+      <label class="etiqueta !mt-1" for="fNombre">Nombre</label>
+      <input class="campo" id="fNombre" required maxlength="120" placeholder="Ej.: Curvas de Alájar a Fuenteheridos" value="${esc(it.nombre)}">
+      <label class="etiqueta">Estado</label>
+      <div class="grid grid-cols-3 gap-2" id="fEst">${Object.entries(ESTADOS).map(([k, e]) => `
+        <button type="button" data-e="${k}" aria-pressed="${it.estado === k}" style="--c:${e.c}"
+          class="flex flex-col items-center gap-1 py-2.5 rounded-xl border border-arena-300/15 bg-cuero-950/50 font-semibold text-sm transition active:scale-95 aria-pressed:border-[color:var(--c)] aria-pressed:bg-cuero-700 aria-pressed:shadow-[0_0_0_1px_var(--c)]">
+          <span class="grid place-items-center w-8 h-8 rounded-full text-cuero-950" style="background:${e.c}">${svg(k, 'w-4 h-4')}</span>${e.n}</button>`).join('')}</div>
+      <label class="etiqueta">Qué es</label>
+      <div class="grid grid-cols-3 sm:grid-cols-5 gap-2" id="fCat">${Object.entries(CATS).map(([k, n]) => `
+        <button type="button" data-k="${k}" aria-pressed="${it.categoria === k}"
+          class="flex flex-col items-center justify-center gap-1 min-h-[72px] p-1.5 rounded-xl border border-arena-300/15 bg-cuero-950/50 text-[12.5px] leading-tight font-semibold text-center transition active:scale-95 aria-pressed:bg-oxido-500 aria-pressed:border-oxido-400 aria-pressed:text-white">
+          ${svg(k, 'w-6 h-6')}<span>${n}</span></button>`).join('')}</div>
+      <label class="etiqueta">Ubicación</label>
+      <p class="text-sm text-arena-300 mb-2" id="fLoc"></p>
+      <div class="flex flex-wrap gap-2">
+        <button type="button" class="btn-sec" id="fGps">${svg('mirador', 'w-4 h-4')}Mi GPS</button>
+        <button type="button" class="btn-sec" id="fPick">Elegir en el mapa</button>
+        <button type="button" class="btn-sec" id="fTraz">${svg('ruta', 'w-4 h-4')}Dibujar trazado</button>
+      </div>
+      <label class="etiqueta" for="fDesc">Descripción</label>
+      <textarea class="campo min-h-[120px] resize-y" id="fDesc" maxlength="4000" placeholder="Qué tiene de bueno, cómo está el asfalto, dónde parar a comer…">${esc(it.descripcion)}</textarea>
+      <label class="etiqueta">Fotos</label>
+      <div class="flex flex-wrap gap-2" id="fFotos"></div>
+      <label class="etiqueta" for="fAutor">Quién lo marca</label>
+      <input class="campo" id="fAutor" maxlength="40" placeholder="Tu nombre" value="${esc(it.autor)}">
+      <button class="btn-main w-full mt-7 !min-h-[58px] text-lg font-tit uppercase tracking-wider" type="submit">Guardar sitio</button>
+    </form>`);
+  pintarLoc(); pintarFotos();
+  $('#fEst').onclick = e => { const b = e.target.closest('[data-e]'); if (!b) return; draft.estado = b.dataset.e; $('#fEst').querySelectorAll('[data-e]').forEach(x => x.setAttribute('aria-pressed', x === b)); };
+  $('#fCat').onclick = e => { const b = e.target.closest('[data-k]'); if (!b) return; draft.categoria = b.dataset.k; $('#fCat').querySelectorAll('[data-k]').forEach(x => x.setAttribute('aria-pressed', x === b)); };
+  $('#fGps').onclick = async () => { try { const p = await gps(); Object.assign(draft, { lat: p.lat, lng: p.lng, acc: p.acc, aprox: false }); pintarLoc(); map.flyTo([p.lat, p.lng]); } catch (e) { toast(e.message); } };
+  $('#fPick').onclick = () => { leerForm(); empezarPick('punto'); };
+  $('#fTraz').onclick = () => { leerForm(); empezarPick('trazado'); };
+  $('#fSitio').onsubmit = async e => {
+    e.preventDefault(); leerForm();
+    if (!draft.nombre.trim()) return toast('Ponle un nombre');
+    const ahora = new Date().toISOString();
+    const nuevo = {
+      id: draft.id, nombre: draft.nombre.trim(), categoria: draft.categoria, estado: draft.estado, descripcion: draft.descripcion.trim(),
+      lat: draft.lat, lng: draft.lng, trazado: draft.trazado && draft.trazado.length > 1 ? draft.trazado : null,
+      fotos: draft.fotos, autor: draft.autor.trim(), creado: draft.creado || ahora, visitado: draft.estado === 'visitado' ? (draft.visitado || ahora) : null
+    };
+    store.set('autor', nuevo.autor);
+    const btn = sheet.querySelector('[type=submit]'); btn.disabled = true; btn.textContent = 'Guardando…';
+    if (esNuevo) recienId = nuevo.id;
+    if (await guardar(nuevo, esNuevo ? 'Sitio marcado en el mapa' : 'Cambios guardados')) { draft = null; cerrar(); }
+    else { btn.disabled = false; btn.textContent = 'Guardar sitio'; }
+  };
+}
+function leerForm() {
+  if (!draft || !$('#fNombre')) return;
+  draft.nombre = $('#fNombre').value; draft.descripcion = $('#fDesc').value; draft.autor = $('#fAutor').value;
+}
+function pintarLoc() {
+  const l = $('#fLoc'); if (!l) return;
+  l.textContent = draft.lat == null ? 'Sin ubicación todavía.' :
+    `${draft.lat.toFixed(5)}, ${draft.lng.toFixed(5)}` + (draft.aprox ? ' (aproximada: centro del mapa, ajústala)' : draft.acc ? ` (precisión ±${Math.round(draft.acc)} m)` : '') +
+    (draft.trazado && draft.trazado.length > 1 ? ` · trazado de ${draft.trazado.length} puntos` : '');
+}
+function pintarFotos() {
+  const c = $('#fFotos'); if (!c) return;
+  c.innerHTML = draft.fotos.map((f, i) => `<div class="relative w-[88px] h-[88px] rounded-xl overflow-hidden border border-arena-300/20 animate-aparecer">
+      <img src="${esc(src(f))}" alt="" class="w-full h-full object-cover">
+      <button type="button" data-i="${i}" aria-label="Quitar foto" class="absolute top-1 right-1 w-8 h-8 rounded-full bg-black/70 text-white font-bold">×</button></div>`).join('') +
+    `<label class="w-[88px] h-[88px] rounded-xl border-2 border-dashed border-arena-300/40 grid place-items-center text-center text-xs font-semibold text-arena-300 cursor-pointer hover:border-oro-400 transition">
+      <span>${svg('foto', 'w-6 h-6 mx-auto mb-1')}Añadir</span><input type="file" accept="image/*" multiple id="fFile" class="hidden"></label>`;
+  c.querySelectorAll('[data-i]').forEach(b => b.onclick = () => { draft.fotos.splice(+b.dataset.i, 1); pintarFotos(); });
+  $('#fFile').onchange = async e => {
+    const files = [...e.target.files]; if (!files.length) return;
+    toast('Preparando fotos…');
+    for (const f of files) { try { draft.fotos.push(await reducir(f)); } catch { toast('Una foto no se pudo leer'); } }
+    pintarFotos();
+  };
+}
+// Reduce la foto a 1280 px para que ocupe poco y suba rápido con poca cobertura.
+function reducir(file, max = 1280) {
+  return new Promise((res, rej) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => {
+      const k = Math.min(1, max / Math.max(img.width, img.height));
+      const cv = document.createElement('canvas'); cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+      cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+      URL.revokeObjectURL(url); res(cv.toDataURL('image/jpeg', .8));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('foto')); };
+    img.src = url;
+  });
+}
+
+/* ---------- Tocar el mapa: colocar punto o dibujar trazado ---------- */
+function empezarPick(modo) {
+  pick = modo; sheet.hidden = true; velo.hidden = true; $('#bAdd').hidden = true; $('#hint').hidden = false;
+  if (modo === 'punto') {
+    $('#hintTxt').textContent = 'Toca el mapa donde está el sitio.';
+    $('#hintBtns').innerHTML = '<button class="btn-sec" data-h="ok">Cancelar</button>';
+  } else {
+    if (!draft.trazado) draft.trazado = [];
+    $('#hintBtns').innerHTML = '<button class="btn-sec !px-3" data-h="undo">Deshacer</button><button class="btn-sec !px-3" data-h="clear">Borrar</button><button class="btn-main" data-h="ok">Hecho</button>';
+    dibujarDraft();
+  }
+}
+$('#hintBtns').addEventListener('click', e => {
+  const a = e.target.closest('[data-h]')?.dataset.h; if (!a) return;
+  if (a === 'undo') { draft.trazado.pop(); dibujarDraft(); }
+  else if (a === 'clear') { draft.trazado = []; dibujarDraft(); }
+  else terminarPick();
+});
+function terminarPick() {
+  pick = null; $('#hint').hidden = true; $('#bAdd').hidden = false;
+  if (draftLine) { draftLine.remove(); draftLine = null; }
+  formulario(draft);
+}
+function dibujarDraft() {
+  if (draftLine) draftLine.remove();
+  draftLine = L.polyline(draft.trazado, { color: '#e2683c', weight: 5, dashArray: '12 8' }).addTo(map);
+  $('#hintTxt').textContent = draft.trazado.length ? `Trazado: ${draft.trazado.length} puntos. Sigue tocando o pulsa Hecho.` : 'Toca el mapa siguiendo la carretera, punto a punto.';
+}
+map.on('click', e => {
+  if (!pick) return;
+  const { lat, lng } = e.latlng;
+  if (pick === 'punto') { Object.assign(draft, { lat, lng, aprox: false, acc: null }); terminarPick(); }
+  else {
+    draft.trazado.push([+lat.toFixed(6), +lng.toFixed(6)]);
+    if (draft.trazado.length === 1 && draft.aprox) Object.assign(draft, { lat, lng, aprox: false });
+    dibujarDraft();
+  }
+});
+
+/* ---------- Lista ---------- */
+$('#bList').onclick = () => {
+  abrir(`${cab('Tus sitios')}
+    <input class="campo mb-2" id="q" type="search" placeholder="Buscar por nombre o descripción" aria-label="Buscar">
+    <div id="lista"></div>`);
+  const pintarLista = () => {
+    const q = $('#q').value.trim().toLowerCase();
+    const l = items.filter(i => visible(i) && (!q || (i.nombre + ' ' + i.descripcion + ' ' + CATS[i.categoria]).toLowerCase().includes(q)));
+    l.sort(yo ? (a, b) => distKm(yo, a) - distKm(yo, b) : (a, b) => (b.creado || '').localeCompare(a.creado || ''));
+    $('#lista').innerHTML = l.length ? l.map((i, n) => `<button class="w-full flex items-center gap-3 py-3 border-b border-arena-300/10 text-left active:bg-cuero-800 rounded-lg animate-aparecer" style="animation-delay:${Math.min(n, 12) * 30}ms" data-id="${esc(i.id)}">
+        ${medalla(i.categoria, i.estado, 'w-11 h-11')}
+        <span class="flex-1"><strong class="block text-[17px] leading-tight font-semibold break-words">${esc(i.nombre)}</strong>
+        <small class="text-arena-400 text-sm">${CATS[i.categoria]} · ${ESTADOS[i.estado].n}${distTxt(i) ? ' · ' + distTxt(i) : ''}</small></span></button>`).join('')
+      : `<p class="text-center text-arena-400 py-10">${items.length ? 'Nada coincide con la búsqueda o los filtros.' : 'Todavía no hay sitios. Pulsa «Marcar sitio aquí» cuando pares.'}</p>`;
+  };
+  $('#q').oninput = pintarLista; pintarLista();
+  $('#lista').onclick = e => { const b = e.target.closest('[data-id]'); if (b) verSitio(b.dataset.id); };
+  if (!yo) gps().then(pintarLista).catch(() => {});
+};
+
+/* ---------- Ajustes ---------- */
+$('#bMenu').onclick = () => {
+  const caja = (t, body) => `<div class="rounded-2xl bg-cuero-800 border border-arena-300/10 p-4 mt-3"><h3 class="font-tit font-bold text-lg uppercase tracking-wide text-oro-400">${t}</h3>${body}</div>`;
+  abrir(`${cab('Ajustes')}
+    ${caja(SHARED ? 'Compartido y privado' : 'Solo en este teléfono', `<p class="text-sm text-arena-200 mt-1">${SHARED ? 'Los sitios se guardan en la nube y solo los veis quienes tenéis contraseña.' : 'Los sitios se guardan solo en este teléfono. Para pasarlos sin nube, exporta una copia y envíala por WhatsApp; el otro la importa.'}</p>
+      ${SHARED ? '<button class="btn-sec mt-3" id="sOut">Cerrar sesión</button>' : ''}`)}
+    ${caja('Copia de seguridad', `<p class="text-sm text-arena-200 mt-1">${items.length} sitios guardados.</p>
+      <div class="flex flex-wrap gap-2 mt-3"><button class="btn-sec" id="sExp">Exportar copia</button><label class="btn-sec cursor-pointer">Importar copia<input type="file" accept=".json,application/json" id="sImp" class="hidden"></label></div>`)}
+    ${SHARED ? caja('Traer sitios de antes', '<p class="text-sm text-arena-200 mt-1">Si guardaste sitios en este teléfono antes de activar la nube, súbelos aquí.</p><button class="btn-sec mt-3" id="sMig">Subir sitios del teléfono</button>') : ''}
+    ${caja('Añadir a la pantalla de inicio', '<p class="text-sm text-arena-200 mt-1">En Android: menú ⋮ del navegador y «Añadir a pantalla de inicio». En iPhone: botón Compartir y «Añadir a pantalla de inicio». Se abrirá como una app.</p>')}
+    <p class="text-xs text-arena-400 mt-4">Mapas de OpenStreetMap, OpenTopoMap y Esri. Cambia el estilo con el botón de capas.</p>`);
+  $('#sExp').onclick = () => {
+    const blob = new Blob([JSON.stringify({ app: 'titositio', version: 2, exportado: new Date().toISOString(), sitios: items }, null, 1)], { type: 'application/json' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+    a.download = 'titositio-' + new Date().toLocaleDateString('sv-SE') + '.json'; document.body.append(a); a.click(); a.remove();
+  };
+  $('#sImp').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      const data = JSON.parse(await f.text()); const lista = Array.isArray(data) ? data : data.sitios;
+      if (!Array.isArray(lista)) throw new Error('archivo no válido');
+      let n = 0;
+      for (const raw of lista) {
+        if (!raw || !raw.id || typeof raw.nombre !== 'string') continue;
+        const it = normalizar(raw), ya = items.find(i => i.id === it.id);
+        if (ya && (ya.actualizado || '') >= (it.actualizado || '')) continue;
+        await DB.save(it); items = items.filter(i => i.id !== it.id).concat(it); n++;
+      }
+      pintar(); cerrar(); toast(n ? `Importados ${n} sitios` : 'No había sitios nuevos');
+    } catch (err) { toast('No se pudo importar: ' + err.message); }
+  };
+  if (SHARED) {
+    $('#sOut').onclick = async () => { await Remote.logout(); location.reload(); };
+    $('#sMig').onclick = async () => {
+      try {
+        let n = 0;
+        for (const it of await Local.list()) { if (items.some(i => i.id === it.id)) continue; await Remote.save(it); items.push(it); n++; }
+        pintar(); toast(n ? `Subidos ${n} sitios` : 'No había sitios nuevos en el teléfono');
+      } catch (err) { toast('Error al subir: ' + err.message); }
+    };
+  }
+};
+
+/* ---------- Entrada con contraseña ---------- */
+function pantallaLogin(msg) {
+  velo.onclick = null;
+  abrir(`<div class="text-center pt-4 animate-aparecer">
+      <p class="font-logo text-3xl text-arena-100">Tito Sitio</p>
+      <p class="text-arena-300 mt-2">Solo para la cuadrilla. Entra con tu correo y contraseña.</p></div>
+    <form id="fLogin" class="mt-2">
+      <label class="etiqueta" for="lEmail">Correo</label><input class="campo" id="lEmail" type="email" autocomplete="username" required>
+      <label class="etiqueta" for="lPass">Contraseña</label><input class="campo" id="lPass" type="password" autocomplete="current-password" required>
+      ${msg ? `<p class="text-oxido-400 text-sm mt-3">${esc(msg)}</p>` : ''}
+      <button class="btn-main w-full mt-6 !min-h-[56px] text-lg font-tit uppercase tracking-wider" type="submit">Entrar</button></form>`);
+  sheet.querySelector('[data-a=cerrar]')?.remove();
+  $('#fLogin').onsubmit = async e => {
+    e.preventDefault();
+    try { await Remote.login($('#lEmail').value.trim(), $('#lPass').value); velo.onclick = cerrar; cerrar(); await cargar(); }
+    catch (err) { pantallaLogin('No se pudo entrar. Revisa el correo y la contraseña.'); }
+  };
+}
+
+async function cargar() {
+  try { items = await DB.list(); pintar(); }
+  catch (e) { toast('No se pudieron cargar los sitios: ' + e.message); }
+}
+
+(async () => {
+  $('#modo').textContent = SHARED ? 'Mapa compartido' : 'En este teléfono';
+  pintarChips();
+  if (SHARED) {
+    try { const ses = await Remote.init(); if (!ses) return pantallaLogin(); }
+    catch { $('#modo').textContent = 'Sin conexión'; toast('No hay conexión con la nube'); return; }
+  }
+  await cargar();
+  if (SHARED) document.addEventListener('visibilitychange', () => { if (!document.hidden && !draft && sheet.hidden) cargar(); });
+})();
+}
