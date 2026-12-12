@@ -294,7 +294,7 @@ const BG = NATIVO ? (CAP.registerPlugin ? CAP.registerPlugin('BackgroundGeolocat
 let vigia = null, siguiendo = false, primerFix = false;
 function alPunto(p) {
   ponerYo(p);
-  if (siguiendo) { if (primerFix) { primerFix = false; map.flyTo([yo.lat, yo.lng], Math.max(map.getZoom(), 16), { duration: .8 }); } else map.panTo([yo.lat, yo.lng], { animate: true }); }
+  if (siguiendo) { if (primerFix) { primerFix = false; map.flyTo([yo.lat, yo.lng], Math.max(map.getZoom(), 16), { duration: .8 }); } else if (!map._flyToFrame) map.panTo([yo.lat, yo.lng], { animate: true }); }
   if (rec) anotarPunto(yo);
 }
 let bgId = null, bgModo = null, bgCola = Promise.resolve();
@@ -329,11 +329,16 @@ function pintarSeguir() {
   const b = $('#bLocate'); b.setAttribute('aria-pressed', siguiendo);
   b.setAttribute('aria-label', siguiendo ? 'Dejar de seguir mi posición' : 'Seguir mi posición en el mapa');
 }
-// Como en Google Maps: el botón te centra con zoom cercano y te sigue; si mueves el mapa con el dedo, deja de seguirte.
+// Botón de ubicación como interruptor: la primera vez te centra con zoom cercano y te sigue;
+// la segunda deja de seguirte, se queda donde estás y aleja un poco el mapa.
 $('#bLocate').onclick = () => {
-  const yaSeguia = siguiendo;
+  if (siguiendo) {
+    siguiendo = false; primerFix = false; pintarSeguir(); vigilar();
+    map.flyTo(map.getCenter(), Math.max(map.getZoom() - 2, 5), { duration: .6 });
+    return;
+  }
   siguiendo = true; pintarSeguir(); vigilar();
-  if (yo && Date.now() - yo.t < 20000) map.flyTo([yo.lat, yo.lng], yaSeguia ? Math.max(map.getZoom() + 1, 17) : Math.max(map.getZoom(), 16), { duration: .8 });
+  if (yo && Date.now() - yo.t < 20000) map.flyTo([yo.lat, yo.lng], Math.max(map.getZoom(), 16), { duration: .8 });
   else primerFix = true;
 };
 // Si mueves el mapa con el dedo, deja de seguirte (como en Google Maps).
