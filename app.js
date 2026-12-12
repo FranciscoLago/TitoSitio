@@ -352,23 +352,40 @@ buscaIn.addEventListener('input', () => {
   buscaT = setTimeout(async () => {
     const n = ++buscaN, c = yo || map.getCenter();
     try {
-      const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=8&lat=${c.lat.toFixed(3)}&lon=${c.lng.toFixed(3)}&location_bias_scale=0.3`);
-      const fs = (await r.json()).features || [];
+      const fs = await buscarLugares(q, c);
       if (n !== buscaN) return;
-      buscaRes.innerHTML = htmlPropios + (fs.length ? fs.map((f, i) => { const p = f.properties;
-        const sub = [tipoLugar(p), p.city !== p.name ? p.city : '', p.county || p.state, p.country !== 'España' ? p.country : ''].filter(Boolean).map(esc).join(' · ');
-        return fila(`data-g="${i}"`, `<span class="w-9 h-9 shrink-0 grid place-items-center rounded-full bg-cuero-700 text-oro-400">${svg(p.osm_key === 'highway' ? 'carretera' : p.osm_key === 'place' ? 'pueblo' : 'otro', 'w-5 h-5')}</span>`, esc(p.name || p.street || q), sub);
-      }).join('') : '<p class="px-3 py-2 text-sm text-arena-400">No aparece nada con ese nombre.</p>');
+      buscaRes.innerHTML = htmlPropios + (fs.length ? fs.map((f, i) => fila(`data-g="${i}"`,
+        `<span class="w-9 h-9 shrink-0 grid place-items-center rounded-full bg-cuero-700 text-oro-400">${svg(f.icono, 'w-5 h-5')}</span>`, esc(f.nombre), esc(f.sub))).join('')
+        : '<p class="px-3 py-2 text-sm text-arena-400">No aparece nada con ese nombre.</p>');
       buscaRes._fs = fs;
     } catch { if (n === buscaN) buscaRes.innerHTML = htmlPropios + '<p class="px-3 py-2 text-sm text-oxido-400">Sin conexión para buscar en el mapa.</p>'; }
-  }, 350);
+  }, 450);
 });
+// Nombres de carretera tipo A-461, N-435, HU-8105 o IC8 van a Nominatim, que entiende esas matrículas; el resto a Photon.
+const esCarretera = q => /^[a-z]{1,3}[- ]?\d{1,4}$/i.test(q.replace(/\s+/g, ' ').trim());
+async function buscarLugares(q, c) {
+  if (esCarretera(q)) {
+    const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=8&countrycodes=es,pt&q=${encodeURIComponent(q.toUpperCase().replace(' ', '-'))}` +
+      `&viewbox=${(c.lng - 3).toFixed(2)},${(c.lat + 2).toFixed(2)},${(c.lng + 3).toFixed(2)},${(c.lat - 2).toFixed(2)}`, { headers: { 'Accept-Language': 'es' } });
+    return (await r.json()).map(f => { const bb = f.boundingbox.map(Number); const partes = f.display_name.split(', ');
+      return { nombre: f.category === 'highway' ? q.toUpperCase() + (f.name && f.name !== q.toUpperCase() ? ' · ' + f.name : '') : f.name || partes[0],
+        sub: (f.category === 'highway' ? 'Carretera · ' : '') + partes.slice(1, 4).join(' · '), lat: +f.lat, lng: +f.lon,
+        caja: [[bb[0], bb[2]], [bb[1], bb[3]]], icono: f.category === 'highway' ? 'carretera' : 'otro' }; });
+  }
+  const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=10&lat=${c.lat.toFixed(3)}&lon=${c.lng.toFixed(3)}&location_bias_scale=0.3`);
+  return ((await r.json()).features || []).filter(f => f.properties.osm_value !== 'postcode').slice(0, 8).map(f => {
+    const p = f.properties, [lng, lat] = f.geometry.coordinates, e = p.extent;
+    return { nombre: p.name || p.street || q, lat, lng, caja: e ? [[e[1], e[0]], [e[3], e[2]]] : null,
+      sub: [tipoLugar(p), p.city !== p.name ? p.city : '', p.county || p.state, p.country !== 'España' ? p.country : ''].filter(Boolean).join(' · '),
+      icono: p.osm_key === 'highway' ? 'carretera' : p.osm_key === 'place' ? 'pueblo' : p.osm_key === 'natural' ? 'naturaleza' : p.osm_value === 'viewpoint' ? 'mirador' : 'otro' };
+  });
+}
 buscaRes.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   cerrarBusca(); siguiendo = false; pintarSeguir(); vigilar();
   if (b.dataset.id) return verSitio(b.dataset.id);
-  const f = buscaRes._fs[+b.dataset.g], [lng, lat] = f.geometry.coordinates, ext = f.properties.extent;
-  if (ext) map.flyToBounds([[ext[1], ext[0]], [ext[3], ext[2]]], { padding: [30, 30], maxZoom: 15, duration: .9 });
+  const f = buscaRes._fs[+b.dataset.g], { lat, lng } = f;
+  if (f.caja) map.flyToBounds(f.caja, { padding: [30, 30], maxZoom: 15, duration: .9 });
   else map.flyTo([lat, lng], 14, { duration: .9 });
   if (buscaMarca) buscaMarca.remove();
   buscaMarca = L.marker([lat, lng], { icon: L.divIcon({ className: 'busca-marca', iconSize: [26, 26] }), interactive: false }).addTo(map);
