@@ -187,12 +187,19 @@ const capas = {
   'Callejero': L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: atribOSM }),
   'Satélite': L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxNativeZoom: 18, maxZoom: 19, attribution: 'Imágenes © Esri' })
 };
-function prepararOeste() {
+let estiloOeste = null;
+async function prepararOeste() {
   const gl = capaOeste.getMaplibreMap && capaOeste.getMaplibreMap();
   if (!gl || gl._tito) return;
   gl._tito = true;
-  gl.setStyle(ESTILO, { transformStyle: (_, nuevo) => western(nuevo) });
-  setTimeout(() => { if (!gl.isStyleLoaded() && map.hasLayer(capaOeste)) { map.removeLayer(capaOeste); capas['Relieve'].addTo(map); toast('No carga el mapa del oeste; uso el de relieve'); } }, 9000);
+  gl.on('error', e => console.warn('Mapa del oeste:', e.error && e.error.message));
+  try {
+    if (!estiloOeste) { const r = await fetch(ESTILO); if (!r.ok) throw new Error(r.status); estiloOeste = western(await r.json()); }
+    gl.setStyle(estiloOeste, { diff: false });
+  } catch (e) {
+    console.warn('Mapa del oeste no disponible', e);
+    if (map.hasLayer(capaOeste)) { map.removeLayer(capaOeste); capas['Relieve'].addTo(map); toast('No carga el mapa del oeste; uso el de relieve'); }
+  }
 }
 (capas[store.get('capa', 'Mapa del oeste')] || capaOeste).addTo(map);
 prepararOeste();
