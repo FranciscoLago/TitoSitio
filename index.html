@@ -14,6 +14,7 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="vendor/maplibre/maplibre-gl.css">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rye&family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700&display=swap">
 <link rel="stylesheet" href="styles.css">
@@ -26,9 +27,9 @@
   <div class="grid place-items-center w-10 h-10 rounded-xl bg-gradient-to-br from-oxido-500 to-oxido-600 shadow-inner">
     <svg viewBox="0 0 24 24" class="w-6 h-6" fill="none" stroke="#fbf4e4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s7-7.5 7-12.5a7 7 0 0 0-14 0C5 14.5 12 22 12 22z"/><path d="M12 6.5l1 2.2 2.4.3-1.8 1.6.5 2.4-2.1-1.2-2.1 1.2.5-2.4-1.8-1.6 2.4-.3z" fill="#fbf4e4" stroke="none"/></svg>
   </div>
-  <div class="flex-1 leading-none">
+  <div class="flex-1 leading-none min-w-0">
     <h1 class="font-logo text-[22px] text-arena-100 tracking-wide whitespace-nowrap">Tito Sitio</h1>
-    <p id="modo" class="font-tit text-xs uppercase tracking-[.14em] text-arena-400 mt-1 whitespace-nowrap">Cargando…</p>
+    <p id="modo" class="text-[12.5px] leading-tight text-arena-300 mt-1 line-clamp-2">Tus sitios de ruta en moto</p>
   </div>
   <button id="bBusca" class="btn-sec !min-h-[44px] !px-3" aria-label="Buscar pueblos, carreteras o sitios">
     <svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg>
@@ -60,12 +61,18 @@
 <nav id="chips" class="fixed z-[450] left-0 right-0 top-[calc(var(--top)+74px)] flex gap-2 px-3 py-2 overflow-x-auto sinbarra" aria-label="Filtros"></nav>
 
 <!-- Botones flotantes -->
-<button id="bRec" aria-pressed="false" class="redondo fixed z-[460] right-4 bottom-[calc(var(--bot)+168px)] aria-pressed:!bg-oxido-500 aria-pressed:animate-onda" aria-label="Grabar ruta">
-  <svg viewBox="0 0 24 24" class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4" fill="currentColor" class="text-oxido-400 [[aria-pressed=true]_&]:text-white"/></svg>
+<div class="fixed z-[460] right-3 bottom-[calc(var(--bot)+186px)] flex flex-col items-center gap-1">
+  <button id="bRec" aria-pressed="false" class="redondo aria-pressed:!bg-oxido-500 aria-pressed:animate-onda" aria-label="Grabar ruta">
+ <svg viewBox="0 0 24 24" class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4" fill="currentColor" class="text-oxido-400 [[aria-pressed=true]_&]:text-white"/></svg>
 </button>
-<button id="bLocate" aria-pressed="false" class="aria-pressed:!bg-oro-500 aria-pressed:!text-cuero-950 redondo fixed z-[460] right-4 bottom-[calc(var(--bot)+108px)]" aria-label="Centrar en mi posición">
-  <svg viewBox="0 0 24 24" class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M3 11l18-8-8 18-2-8z" class="fill-transparent [[aria-pressed=true]_&]:fill-current"/></svg>
+  <span class="font-tit text-[11px] uppercase tracking-wider text-arena-100 bg-cuero-950/80 rounded px-1.5 py-0.5 pointer-events-none">Grabar</span>
+</div>
+<div class="fixed z-[460] right-3 bottom-[calc(var(--bot)+104px)] flex flex-col items-center gap-1">
+  <button id="bLocate" aria-pressed="false" class="aria-pressed:!bg-oro-500 aria-pressed:!text-cuero-950 redondo " aria-label="Centrar en mi posición">
+ <svg viewBox="0 0 24 24" class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M3 11l18-8-8 18-2-8z" class="fill-transparent [[aria-pressed=true]_&]:fill-current"/></svg>
 </button>
+  <span class="font-tit text-[11px] uppercase tracking-wider text-arena-100 bg-cuero-950/80 rounded px-1.5 py-0.5 pointer-events-none">Seguirme</span>
+</div>
 <button id="bAdd" class="fixed z-[460] left-1/2 -translate-x-1/2 bottom-[calc(var(--bot)+30px)] whitespace-nowrap btn-main !min-h-[60px] !px-7 !rounded-full text-lg font-tit uppercase tracking-wider animate-onda">
   <svg viewBox="0 0 24 24" class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Marcar sitio aquí
 </button>
@@ -82,6 +89,8 @@
 <div id="toast" role="status" class="fixed z-[900] left-1/2 -translate-x-1/2 top-[calc(var(--top)+178px)] vidrio rounded-xl px-4 py-2.5 font-semibold text-center max-w-[90vw] opacity-0 -translate-y-2 pointer-events-none transition duration-300"></div>
 
 <script src="vendor/leaflet/leaflet.js"></script>
+<script src="vendor/maplibre/maplibre-gl.js"></script>
+<script src="vendor/maplibre/leaflet-maplibre-gl.js"></script>
 <script src="config.js"></script>
 <script src="app.js"></script>
 </body>

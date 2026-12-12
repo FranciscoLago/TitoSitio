@@ -134,16 +134,70 @@ const markers = {};
 const visible = it => fEst.has(it.estado) && fCat.has(it.categoria);
 
 /* ---------- Mapa ---------- */
-const map = L.map('map', { zoomControl: false }).setView(store.get('vista', [37.89, -6.56]), store.get('zoom', 9));
+// "Mapa del oeste": mapa vectorial (nítido a cualquier zoom) de OpenFreeMap repintado con colores de pergamino.
+const ESTILO = 'https://tiles.openfreemap.org/styles/liberty';
+function western(st) {
+  const C = { fondo: '#e9dab4', bosque: '#9fa86e', hierba: '#c8bf86', agua: '#86a39b', rio: '#6f938c', casas: '#cdb68d', ciudad: '#dcc79f',
+    borde: '#5a3d22', autovia: '#a8322d', nacional: '#c45f2c', comarcal: '#dc9a4e', calle: '#f7eed6', camino: '#8a6a45', tren: '#6b5a48', tinta: '#2e2014', halo: '#efe2c4' };
+  const nombre = ['coalesce', ['get', 'name:es'], ['get', 'name'], ['get', 'name_en']];
+  st.layers = st.layers.filter(l => l.id !== 'building-3d' && !/one_way|hatching|pattern|wetland/.test(l.id)).map(l => {
+    const p = l.paint = l.paint || {}, id = l.id;
+    if (l.type === 'background') p['background-color'] = C.fondo;
+    else if (l.type === 'raster') p['raster-opacity'] = 0.35;
+    else if (l.type === 'fill') {
+      delete p['fill-outline-color']; delete p['fill-pattern'];
+      p['fill-color'] = id === 'water' ? C.agua : id.includes('wood') ? C.bosque : /grass|park|pitch|track|cemetery/.test(id) ? C.hierba
+        : id.includes('residential') ? C.ciudad : id.includes('building') ? C.casas : id.includes('sand') ? '#e3cf9c' : C.ciudad;
+      if (id.includes('wood')) p['fill-opacity'] = 0.55;
+      if (id === 'building') l.maxzoom = 24;
+    } else if (l.type === 'line') {
+      if (id.includes('casing')) p['line-color'] = C.borde;
+      else if (/waterway/.test(id)) p['line-color'] = C.rio;
+      else if (/rail|transit/.test(id)) p['line-color'] = C.tren;
+      else if (/motorway/.test(id)) p['line-color'] = C.autovia;
+      else if (/trunk_primary/.test(id)) p['line-color'] = C.nacional;
+      else if (/secondary_tertiary|_link/.test(id)) p['line-color'] = C.comarcal;
+      else if (/path|pedestrian/.test(id)) { p['line-color'] = C.camino; }
+      else if (/boundary/.test(id)) { p['line-color'] = '#7a5a3a'; }
+      else if (/park_outline/.test(id)) p['line-opacity'] = 0;
+      else p['line-color'] = C.calle;
+      if (/aeroway/.test(id)) p['line-color'] = '#d8c49a';
+    } else if (l.type === 'symbol') {
+      const lay = l.layout = l.layout || {};
+      if (lay['text-field']) lay['text-field'] = nombre;
+      if (/highway-shield|road_shield/.test(id)) { lay['text-field'] = ['to-string', ['get', 'ref']]; return l; }
+      p['text-color'] = /water/.test(id) ? '#2f5550' : C.tinta;
+      p['text-halo-color'] = C.halo; p['text-halo-width'] = 1.4; p['text-halo-blur'] = 0.3;
+      if (/label_town|label_city|label_state|label_country/.test(id)) { lay['text-letter-spacing'] = 0.08; lay['text-font'] = ['Noto Sans Bold']; }
+      if (/^poi_r/.test(id)) p['text-color'] = '#5a4630';
+    }
+    return l;
+  });
+  return st;
+}
+const fondoInicial = { version: 8, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#e9dab4' } }] };
+const map = L.map('map', { zoomControl: false, zoomSnap: 0.25, zoomDelta: 0.5, wheelPxPerZoomLevel: 90, maxZoom: 19, minZoom: 5,
+  maxBounds: [[25, -25], [48, 12]] }).setView(store.get('vista', [37.89, -6.56]), store.get('zoom', 9));
+const atribOSM = '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
+const capaOeste = L.maplibreGL({ style: fondoInicial, attribution: `<a href="https://openfreemap.org">OpenFreeMap</a> ${atribOSM}` });
 const capas = {
-  'Mapa de aventura': L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', { maxZoom: 17, className: 'capa-juego',
-    attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, SRTM | <a href="https://opentopomap.org">OpenTopoMap</a>' }),
-  'Callejero': L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }),
-  'Satélite': L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19, attribution: 'Imágenes © Esri' })
+  'Mapa del oeste': capaOeste,
+  'Relieve': L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', { maxNativeZoom: 17, maxZoom: 19, className: 'capa-juego',
+    attribution: `${atribOSM}, SRTM | <a href="https://opentopomap.org">OpenTopoMap</a>` }),
+  'Callejero': L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: atribOSM }),
+  'Satélite': L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxNativeZoom: 18, maxZoom: 19, attribution: 'Imágenes © Esri' })
 };
-(capas[store.get('capa', 'Mapa de aventura')] || capas['Mapa de aventura']).addTo(map);
+function prepararOeste() {
+  const gl = capaOeste.getMaplibreMap && capaOeste.getMaplibreMap();
+  if (!gl || gl._tito) return;
+  gl._tito = true;
+  gl.setStyle(ESTILO, { transformStyle: (_, nuevo) => western(nuevo) });
+  setTimeout(() => { if (!gl.isStyleLoaded() && map.hasLayer(capaOeste)) { map.removeLayer(capaOeste); capas['Relieve'].addTo(map); toast('No carga el mapa del oeste; uso el de relieve'); } }, 9000);
+}
+(capas[store.get('capa', 'Mapa del oeste')] || capaOeste).addTo(map);
+prepararOeste();
 L.control.layers(capas, null, { position: 'topright' }).addTo(map);
-map.on('baselayerchange', e => store.set('capa', e.name));
+map.on('baselayerchange', e => { store.set('capa', e.name); prepararOeste(); });
 map.on('moveend', () => { const c = map.getCenter(); store.set('vista', [c.lat, c.lng]); store.set('zoom', map.getZoom()); });
 const lineas = L.layerGroup().addTo(map);
 
@@ -365,18 +419,18 @@ buscaIn.addEventListener('input', () => {
 const esCarretera = q => /^[a-z]{1,3}[- ]?\d{1,4}$/i.test(q.replace(/\s+/g, ' ').trim());
 async function buscarLugares(q, c) {
   if (esCarretera(q)) {
-    const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=8&countrycodes=es,pt&q=${encodeURIComponent(q.toUpperCase().replace(' ', '-'))}` +
+    const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=8&countrycodes=es&q=${encodeURIComponent(q.toUpperCase().replace(' ', '-'))}` +
       `&viewbox=${(c.lng - 3).toFixed(2)},${(c.lat + 2).toFixed(2)},${(c.lng + 3).toFixed(2)},${(c.lat - 2).toFixed(2)}`, { headers: { 'Accept-Language': 'es' } });
     return (await r.json()).map(f => { const bb = f.boundingbox.map(Number); const partes = f.display_name.split(', ');
       return { nombre: f.category === 'highway' ? q.toUpperCase() + (f.name && f.name !== q.toUpperCase() ? ' · ' + f.name : '') : f.name || partes[0],
         sub: (f.category === 'highway' ? 'Carretera · ' : '') + partes.slice(1, 4).join(' · '), lat: +f.lat, lng: +f.lon,
         caja: [[bb[0], bb[2]], [bb[1], bb[3]]], icono: f.category === 'highway' ? 'carretera' : 'otro' }; });
   }
-  const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=10&lat=${c.lat.toFixed(3)}&lon=${c.lng.toFixed(3)}&location_bias_scale=0.3`);
-  return ((await r.json()).features || []).filter(f => f.properties.osm_value !== 'postcode').slice(0, 8).map(f => {
+  const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=10&lat=${c.lat.toFixed(3)}&lon=${c.lng.toFixed(3)}&location_bias_scale=0.3&bbox=-9.6,35.8,4.5,43.9`);
+  return ((await r.json()).features || []).filter(f => f.properties.osm_value !== 'postcode' && f.properties.countrycode === 'ES').slice(0, 8).map(f => {
     const p = f.properties, [lng, lat] = f.geometry.coordinates, e = p.extent;
     return { nombre: p.name || p.street || q, lat, lng, caja: e ? [[e[1], e[0]], [e[3], e[2]]] : null,
-      sub: [tipoLugar(p), p.city !== p.name ? p.city : '', p.county || p.state, p.country !== 'España' ? p.country : ''].filter(Boolean).join(' · '),
+      sub: [tipoLugar(p), p.city !== p.name ? p.city : '', p.county || p.state, ''].filter(Boolean).join(' · '),
       icono: p.osm_key === 'highway' ? 'carretera' : p.osm_key === 'place' ? 'pueblo' : p.osm_key === 'natural' ? 'naturaleza' : p.osm_value === 'viewpoint' ? 'mirador' : 'otro' };
   });
 }
@@ -632,8 +686,10 @@ $('#bMenu').onclick = () => {
     ${caja('Copia de seguridad', `<p class="text-sm text-arena-200 mt-1">${items.length} sitios guardados.</p>
       <div class="flex flex-wrap gap-2 mt-3"><button class="btn-sec" id="sExp">Exportar copia</button><label class="btn-sec cursor-pointer">Importar copia<input type="file" accept=".json,application/json" id="sImp" class="hidden"></label></div>`)}
     ${SHARED ? caja('Traer sitios de antes', '<p class="text-sm text-arena-200 mt-1">Si guardaste sitios en este teléfono antes de activar la nube, súbelos aquí.</p><button class="btn-sec mt-3" id="sMig">Subir sitios del teléfono</button>') : ''}
+    <button class="btn-sec w-full mt-3" id="sGuia">Ver cómo funciona</button>
     ${caja('Añadir a la pantalla de inicio', '<p class="text-sm text-arena-200 mt-1">En Android: menú ⋮ del navegador y «Añadir a pantalla de inicio». En iPhone: botón Compartir y «Añadir a pantalla de inicio». Se abrirá como una app.</p>')}
     <p class="text-xs text-arena-400 mt-4">Mapas de OpenStreetMap, OpenTopoMap y Esri. Cambia el estilo con el botón de capas.</p>`);
+  $('#sGuia').onclick = guia;
   $('#sExp').onclick = () => {
     const blob = new Blob([JSON.stringify({ app: 'titositio', version: 2, exportado: new Date().toISOString(), sitios: items }, null, 1)], { type: 'application/json' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
@@ -666,6 +722,27 @@ $('#bMenu').onclick = () => {
   }
 };
 
+
+/* ---------- Guía rápida ---------- */
+function guia() {
+  const paso = (ico, t, d) => `<li class="flex gap-3 items-start py-3 border-b border-arena-300/10"><span class="w-11 h-11 shrink-0 grid place-items-center rounded-full bg-cuero-700 text-oro-400">${ico}</span>
+    <span><b class="block text-arena-50">${t}</b><span class="text-sm text-arena-300">${d}</span></span></li>`;
+  const s = p => `<svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`;
+  abrir(`${cab('Cómo funciona')}
+    <p class="text-arena-200">Tito Sitio es vuestro mapa para no olvidar ningún sitio bueno de las rutas en moto.</p>
+    <ul class="mt-2">
+      ${paso(s('<path d="M12 5v14M5 12h14"/>'), 'Marcar sitio aquí', 'Cuando pares, guarda el sitio donde estás: nombre, qué es, fotos y si está visitado, pendiente o para repetir.')}
+      ${paso(s('<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>'), 'Lupa', 'Busca un pueblo («Archidona»), una carretera («A-461») o uno de vuestros sitios y el mapa vuela hasta ahí.')}
+      ${paso(s('<path d="M3 11l18-8-8 18-2-8z"/>'), 'Seguirme', 'El mapa te sigue en directo mientras vas. Si lo mueves con el dedo, deja de seguirte.')}
+      ${paso(s('<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.5" fill="currentColor"/>'), 'Grabar', 'Graba la ruta mientras conduces. Al terminar la guardas con nombre y fotos. Deja la pantalla encendida.')}
+      ${paso(s('<path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>'), 'Lista', 'Todos vuestros sitios, del más cercano al más lejano.')}
+      ${paso(s('<path d="M3 7l9-4 9 4-9 4z"/><path d="m3 12 9 4 9-4M3 17l9 4 9-4"/>'), 'Capas (arriba a la derecha)', 'Cambia entre el mapa del oeste, relieve, callejero o satélite.')}
+      ${paso(svg('repetir'), 'Botones de colores de arriba', 'Muestran u ocultan los sitios por estado. «Tipos» filtra por miradores, ventas, gasolineras…')}
+    </ul>
+    <button class="btn-main w-full mt-5" data-a="cerrar">Entendido</button>`);
+  store.set('guiaVista', true);
+}
+
 /* ---------- Entrada con contraseña ---------- */
 function pantallaLogin(msg) {
   velo.onclick = null;
@@ -691,14 +768,14 @@ async function cargar() {
 }
 
 (async () => {
-  $('#modo').textContent = SHARED ? 'Mapa compartido' : 'En este teléfono';
   pintarChips();
   if (SHARED) {
     try { const ses = await Remote.init(); if (!ses) return pantallaLogin(); }
-    catch { $('#modo').textContent = 'Sin conexión'; toast('No hay conexión con la nube'); return; }
+    catch { toast('No hay conexión con la nube'); return; }
   }
   await cargar();
   if (rec) { empezarRec(true); toast('Seguimos grabando la ruta'); }
+  else if (!store.get('guiaVista', false)) guia();
   if (SHARED) document.addEventListener('visibilitychange', () => { if (!document.hidden && !draft && sheet.hidden) cargar(); });
 })();
 }
