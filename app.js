@@ -195,6 +195,7 @@ async function prepararOeste() {
   gl.on('error', e => console.warn('Mapa del oeste:', e.error && e.error.message));
   try {
     if (!estiloOeste) { const r = await fetch(ESTILO); if (!r.ok) throw new Error(r.status); estiloOeste = western(await r.json()); }
+    gl.once('idle', () => { gl.resize(); capaOeste._update && capaOeste._update(); });
     gl.setStyle(estiloOeste, { diff: false });
   } catch (e) {
     console.warn('Mapa del oeste no disponible', e);
@@ -284,13 +285,13 @@ function gps() {
 }
 
 // Un único "vigilante" del GPS, encendido mientras se sigue la posición o se graba una ruta.
-let vigia = null, siguiendo = false;
+let vigia = null, siguiendo = false, primerFix = false;
 function vigilar() {
   const hace = siguiendo || rec;
   if (hace && vigia == null && navigator.geolocation) {
     vigia = navigator.geolocation.watchPosition(p => {
       ponerYo(p);
-      if (siguiendo) map.setView([yo.lat, yo.lng], Math.max(map.getZoom(), 14), { animate: true });
+      if (siguiendo) { if (primerFix) { primerFix = false; map.flyTo([yo.lat, yo.lng], Math.max(map.getZoom(), 16), { duration: .8 }); } else map.panTo([yo.lat, yo.lng], { animate: true }); }
       if (rec) anotarPunto(yo);
     }, e => { toast(errGps(e).message); if (e.code === 1) { siguiendo = false; pintarSeguir(); } },
     { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
@@ -300,9 +301,12 @@ function pintarSeguir() {
   const b = $('#bLocate'); b.setAttribute('aria-pressed', siguiendo);
   b.setAttribute('aria-label', siguiendo ? 'Dejar de seguir mi posición' : 'Seguir mi posición en el mapa');
 }
+// Como en Google Maps: el botón te centra con zoom cercano y te sigue; si mueves el mapa con el dedo, deja de seguirte.
 $('#bLocate').onclick = () => {
-  siguiendo = !siguiendo; pintarSeguir(); vigilar();
-  if (siguiendo) { toast('Siguiendo tu posición'); if (yo) map.flyTo([yo.lat, yo.lng], Math.max(map.getZoom(), 14), { duration: .7 }); }
+  const yaSeguia = siguiendo;
+  siguiendo = true; pintarSeguir(); vigilar();
+  if (yo && Date.now() - yo.t < 20000) map.flyTo([yo.lat, yo.lng], yaSeguia ? Math.max(map.getZoom() + 1, 17) : Math.max(map.getZoom(), 16), { duration: .8 });
+  else primerFix = true;
 };
 // Si mueves el mapa con el dedo, deja de seguirte (como en Google Maps).
 map.on('dragstart', () => { if (siguiendo) { siguiendo = false; pintarSeguir(); vigilar(); } });
@@ -335,7 +339,7 @@ function empezarRec(reanudar) {
   if (!reanudar) rec = { inicio: Date.now(), km: 0, puntos: [] };
   store.set('rec', rec);
   recLinea = L.polyline(rec.puntos.map(p => [p[0], p[1]]), { color: '#e2683c', weight: 6, opacity: .95 }).addTo(map);
-  siguiendo = true; pintarSeguir(); vigilar(); noApagar();
+  siguiendo = true; primerFix = true; pintarSeguir(); vigilar(); noApagar();
   clearInterval(recReloj); recReloj = setInterval(pintarRec, 15000);
   pintarRec();
   if (!reanudar) toast('Grabando ruta. Deja la pantalla encendida.');
@@ -526,7 +530,7 @@ async function guardar(it, msg) {
 $('#bAdd').onclick = async () => {
   const nuevo = { id: uid(), nombre: '', categoria: 'carretera', estado: 'porvisitar', descripcion: '', fotos: [], trazado: null, autor: store.get('autor', ''), lat: null, lng: null };
   toast('Buscando tu ubicación…');
-  try { const p = await gps(); Object.assign(nuevo, { lat: p.lat, lng: p.lng, acc: p.acc }); map.flyTo([p.lat, p.lng], Math.max(map.getZoom(), 13), { duration: .6 }); }
+  try { const p = await gps(); Object.assign(nuevo, { lat: p.lat, lng: p.lng, acc: p.acc }); map.flyTo([p.lat, p.lng], Math.max(map.getZoom(), 16), { duration: .6 }); }
   catch (e) { const c = map.getCenter(); Object.assign(nuevo, { lat: c.lat, lng: c.lng, aprox: true }); toast(e.message + '. Coloca el punto en el mapa.'); }
   formulario(nuevo);
 };
