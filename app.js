@@ -378,10 +378,12 @@ function gps() {
 const CAP = window.Capacitor;
 const NATIVO = !!(CAP && CAP.isNativePlatform && CAP.isNativePlatform());
 const BG = NATIVO ? (CAP.registerPlugin ? CAP.registerPlugin('BackgroundGeolocation') : CAP.Plugins.BackgroundGeolocation) : null;
-let vigia = null, siguiendo = false, primerFix = false;
+let vigia = null, siguiendo = false, primerFix = false, volando = false;
+// Vuelo animado que avisa cuando termina, para no pisarlo con el seguimiento.
+function volarA(ll, z) { volando = true; map.once('moveend', () => { volando = false; }); map.flyTo(ll, z, { duration: .8 }); setTimeout(() => { volando = false; }, 1500); }
 function alPunto(p) {
   ponerYo(p);
-  if (siguiendo) { if (primerFix) { primerFix = false; map.flyTo([yo.lat, yo.lng], Math.max(map.getZoom(), 16), { duration: .8 }); } else if (!map._flyToFrame) map.panTo([yo.lat, yo.lng], { animate: true }); }
+  if (siguiendo) { if (primerFix) { primerFix = false; volarA([yo.lat, yo.lng], Math.max(map.getZoom(), 16)); } else if (!volando) map.panTo([yo.lat, yo.lng], { animate: true, duration: .5 }); }
   if (rec) anotarPunto(yo);
 }
 let bgId = null, bgModo = null, bgCola = Promise.resolve();
@@ -394,7 +396,7 @@ function vigilarNativo() {
     if (!modo) return;
     const opc = modo === 'rec'
       ? { backgroundTitle: 'Tito Sitio está grabando tu ruta', backgroundMessage: 'Toca para volver a la app', requestPermissions: true, stale: false, distanceFilter: 10 }
-      : { requestPermissions: true, stale: false, distanceFilter: 3 };
+      : { requestPermissions: true, stale: true, distanceFilter: 3 };
     bgId = await BG.addWatcher(opc, (loc, err) => {
       if (err) {
         if (err.code === 'NOT_AUTHORIZED') { toast('Tito Sitio necesita permiso de ubicación'); BG.openSettings(); }
@@ -417,16 +419,21 @@ function pintarSeguir() {
   b.setAttribute('aria-label', siguiendo ? 'Dejar de seguir mi posición' : 'Seguir mi posición en el mapa');
 }
 // Botón de ubicación como interruptor: la primera vez te centra con zoom cercano y te sigue;
-// la segunda deja de seguirte, se queda donde estás y aleja un poco el mapa.
+// la segunda deja de seguirte y aleja un poco (sin acumular: siempre vuelve a un zoom de carretera).
 $('#bLocate').onclick = () => {
   if (siguiendo) {
     siguiendo = false; primerFix = false; pintarSeguir(); vigilar();
-    map.flyTo(map.getCenter(), Math.max(map.getZoom() - 2, 5), { duration: .6 });
+    const z = map.getZoom();
+    if (z > 13) map.flyTo(map.getCenter(), Math.max(13, Math.min(z, 16) - 1.5), { duration: .5 });
     return;
   }
   siguiendo = true; pintarSeguir(); vigilar();
-  if (yo && Date.now() - yo.t < 20000) map.flyTo([yo.lat, yo.lng], Math.max(map.getZoom(), 16), { duration: .8 });
-  else primerFix = true;
+  if (yo && Date.now() - yo.t < 20000) { primerFix = false; volarA([yo.lat, yo.lng], Math.max(map.getZoom(), 16)); return; }
+  // Sin posición reciente: pide una rápida (antena o wifi) para centrar ya, mientras el GPS afina.
+  primerFix = true;
+  const aviso = setTimeout(() => { if (siguiendo && primerFix) toast('Buscando tu posición…'); }, 1200);
+  if (navigator.geolocation) navigator.geolocation.getCurrentPosition(p => { clearTimeout(aviso); if (siguiendo && primerFix) alPunto(p); },
+    e => { clearTimeout(aviso); if (siguiendo && primerFix) toast(errGps(e).message); }, { enableHighAccuracy: false, maximumAge: 60000, timeout: 12000 });
 };
 // Si mueves el mapa con el dedo, deja de seguirte (como en Google Maps).
 map.on('dragstart', () => { if (siguiendo) { siguiendo = false; pintarSeguir(); vigilar(); } });
