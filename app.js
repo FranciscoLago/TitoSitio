@@ -834,23 +834,27 @@ async function tramoCarretera(a, b) {
   const j = await osrm(`/route/v1/driving/${a[1]},${a[0]};${b[1]},${b[0]}?overview=full&geometries=geojson`);
   return simplificar([a, ...j.routes[0].geometry.coordinates.map(r6), b], .00002);
 }
-// Ajusta un trazado grabado o importado a las carreteras: toma puntos de paso cada ~250 m y pide a OSRM
-// la ruta que pasa por ellos (de 90 en 90; el servidor gratuito solo deja «match» de 10 puntos).
+// Ajusta un trazado grabado o importado a las carreteras con OSRM «match»: toma un punto cada ~300 m
+// y los manda de 10 en 10 (límite del servidor gratuito, 1 consulta por segundo). Un trozo que no cuadra se deja tal cual.
 async function ajustarACarretera(pts, aviso) {
-  const base = simplificar(pts, .0002);
+  const base = simplificar(pts, .00005);
   if (base.length < 2) return pts;
   const paso = [base[0]];
-  for (let i = 1; i < base.length - 1; i++) { const u = paso[paso.length - 1]; if (distKm({ lat: u[0], lng: u[1] }, { lat: base[i][0], lng: base[i][1] }) > .25) paso.push(base[i]); }
+  for (let i = 1; i < base.length - 1; i++) { const u = paso[paso.length - 1]; if (distKm({ lat: u[0], lng: u[1] }, { lat: base[i][0], lng: base[i][1] }) > .3) paso.push(base[i]); }
   paso.push(base[base.length - 1]);
-  const out = [], N = 90, trozos = Math.max(1, Math.ceil((paso.length - 1) / (N - 1)));
+  const out = [], N = 10, trozos = Math.max(1, Math.ceil((paso.length - 1) / (N - 1)));
+  const meter = l => { for (const p of l) { const u = out[out.length - 1]; if (!u || u[0] !== p[0] || u[1] !== p[1]) out.push(p); } };
+  let buenos = 0;
   for (let i = 0, n = 0; i < paso.length - 1; i += N - 1, n++) {
     const c = paso.slice(i, i + N);
     aviso && aviso(n + 1, trozos);
-    const j = await osrm(`/route/v1/driving/${c.map(p => p[1].toFixed(6) + ',' + p[0].toFixed(6)).join(';')}?overview=full&geometries=geojson&continue_straight=true`);
-    for (const p of j.routes[0].geometry.coordinates.map(r6)) { const u = out[out.length - 1]; if (!u || u[0] !== p[0] || u[1] !== p[1]) out.push(p); }
+    try {
+      const j = await osrm(`/match/v1/driving/${c.map(p => p[1].toFixed(6) + ',' + p[0].toFixed(6)).join(';')}?overview=full&geometries=geojson&tidy=true&gaps=ignore&radiuses=${c.map(() => 40).join(';')}`);
+      for (const m of j.matchings) meter(m.geometry.coordinates.map(r6));
+      buenos++;
+    } catch (e) { if (!navigator.onLine || /fetch|abort|time/i.test(e.message)) throw e; meter(c); }
   }
-  const k0 = kmTraza(pts), k1 = kmTraza(out);
-  if (out.length < 2 || k1 > k0 * 1.4 + 1) throw new Error('el ajuste da muchas vueltas, mejor dejarla como está');
+  if (!buenos || out.length < 2) throw new Error('no se encontró la carretera');
   return simplificar(out, .00002);
 }
 function terminarPick() {
