@@ -971,7 +971,7 @@ $('#bMenu').onclick = () => {
   abrir(`${cab('Ajustes')}
     ${caja(SHARED ? 'Compartido y privado' : 'Solo en este teléfono', `<p class="text-sm text-arena-200 mt-1">${SHARED ? 'Los sitios se guardan en la nube y solo los veis quienes tenéis contraseña.' : 'Los sitios se guardan solo en este teléfono. Para pasarlos sin nube, exporta una copia y envíala por WhatsApp; el otro la importa.'}</p>
       ${SHARED ? '<button class="btn-sec mt-3" id="sOut">Cerrar sesión</button>' : ''}`)}
-    ${caja('Copia de seguridad', `<p class="text-sm text-arena-200 mt-1">${items.length} sitios guardados.</p>
+    ${caja('Copia de seguridad', `<p class="text-sm text-arena-200 mt-1">${items.length} ${items.length === 1 ? 'sitio guardado' : 'sitios guardados'}.</p>
       <div class="flex flex-wrap gap-2 mt-3"><button class="btn-sec" id="sExp">Exportar copia</button><label class="btn-sec cursor-pointer">Importar copia<input type="file" accept=".json,application/json" id="sImp" class="hidden"></label></div>`)}
     ${SHARED ? caja('Traer sitios de antes', '<p class="text-sm text-arena-200 mt-1">Si guardaste sitios en este teléfono antes de activar la nube, súbelos aquí.</p><button class="btn-sec mt-3" id="sMig">Subir sitios del teléfono</button>') : ''}
     ${caja('Rutas GPX', '<p class="text-sm text-arena-200 mt-1">Importa rutas o puntos de Wikiloc, OsmAnd, Google My Maps o el GPS de la moto.</p><label class="btn-sec mt-3 cursor-pointer">Importar archivo GPX<input type="file" accept=".gpx,application/gpx+xml,application/xml,text/xml" id="sGpx" class="hidden"></label>')}
@@ -1099,7 +1099,7 @@ function planificar() {
       || '<p class="text-arena-400 py-6 text-center">Aún no hay sitios para planificar.</p>';
     const sel = plan.map(id => cand.find(i => i.id === id));
     let km = 0; for (let k = 1; k < sel.length; k++) km += distKm(sel[k - 1], sel[k]);
-    $('#plRes').textContent = sel.length ? `${sel.length} paradas · unos ${fmtKm(km * 1.3)} km por carretera` : 'Toca los sitios en el orden en que quieres visitarlos.';
+    $('#plRes').textContent = sel.length > 1 ? `${sel.length} paradas · unos ${fmtKm(km * 1.3)} km por carretera` : sel.length ? '1 parada. Añade otra para calcular los km.' : 'Toca los sitios en el orden en que quieres visitarlos.';
     sheet.querySelectorAll('[data-pl]').forEach(b => b.disabled = !sel.length);
     if (planLinea) planLinea.remove();
     planLinea = sel.length > 1 ? L.polyline(sel.map(i => [i.lat, i.lng]), { color: '#e8b65a', weight: 4, dashArray: '2 10', lineCap: 'round' }).addTo(map) : null;
