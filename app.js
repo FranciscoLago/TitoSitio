@@ -44,7 +44,7 @@ const ESTADOS = {
 const svg = (k, cls = 'w-5 h-5') => `<svg viewBox="0 0 24 24" class="${cls}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICO[k] || ICO.otro}</svg>`;
 const medalla = (cat, est, cls = 'w-9 h-9') => `<span class="${cls} shrink-0 grid place-items-center rounded-full bg-cuero-950 text-arena-50 ring-2" style="--tw-ring-color:${ESTADOS[est].c}">${svg(cat, 'w-[55%] h-[55%]')}</span>`;
 
-// Convierte sitios del borrador anterior (un solo campo "tipo")
+// Convierte sitios del borrador anterior (un solo campo "tipo") y rellena campos nuevos
 function normalizar(it) {
   if (!it.estado) {
     if (it.tipo === 'ruta') { it.categoria = 'carretera'; it.estado = 'porvisitar'; }
@@ -53,24 +53,32 @@ function normalizar(it) {
   if (!CATS[it.categoria]) it.categoria = 'otro';
   if (!ESTADOS[it.estado]) it.estado = 'porvisitar';
   it.fotos = it.fotos || [];
+  it.comentarios = Array.isArray(it.comentarios) ? it.comentarios : [];
+  it.valoracion = it.valoracion || null;
+  it.asfalto = it.asfalto || null;
   return it;
 }
 
-/* ---------- Guardado en el teléfono ---------- */
+/* ---------- Guardado en el teléfono (IndexedDB) ---------- */
+// sitios: modo solo teléfono · nube: copia de lo último descargado · cola: cambios pendientes de subir
 const Local = {
   _db: null,
   open() {
     if (this._db) return Promise.resolve(this._db);
     return new Promise((res, rej) => {
-      const r = indexedDB.open('titositio', 1);
-      r.onupgradeneeded = () => r.result.createObjectStore('sitios', { keyPath: 'id' });
+      const r = indexedDB.open('titositio', 2);
+      r.onupgradeneeded = () => {
+        const db = r.result;
+        for (const n of ['sitios', 'nube']) if (!db.objectStoreNames.contains(n)) db.createObjectStore(n, { keyPath: 'id' });
+        if (!db.objectStoreNames.contains('cola')) db.createObjectStore('cola', { keyPath: 'n', autoIncrement: true });
+      };
       r.onsuccess = () => res(this._db = r.result);
       r.onerror = () => rej(r.error);
     });
   },
-  async run(mode, fn) {
+  async run(mode, fn, almacen = 'sitios') {
     const db = await this.open();
-    return new Promise((res, rej) => { const r = fn(db.transaction('sitios', mode).objectStore('sitios')); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+    return new Promise((res, rej) => { const r = fn(db.transaction(almacen, mode).objectStore(almacen)); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
   },
   async list() { return (await this.run('readonly', s => s.getAll())).map(normalizar); },
   save(it) { return this.run('readwrite', s => s.put(it)); },
@@ -80,11 +88,11 @@ const Local = {
 /* ---------- Guardado compartido (Supabase, privado con contraseña) ---------- */
 // Las fotos van a un almacén privado; en el sitio se guarda "sb:ruta" y se pide un enlace temporal para verlas.
 const verFoto = {};
+const CAMPOS_NUEVOS = ['valoracion', 'asfalto', 'comentarios'];
+let faltanColumnas = false;
 const Remote = {
   sb: null,
   async init() {
-    await new Promise((res, rej) => { const s = document.createElement('script');
-      s.src = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js'; s.onload = res; s.onerror = rej; document.head.append(s); });
     this.sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey);
     const { data } = await this.sb.auth.getSession();
     return data.session;
@@ -99,7 +107,11 @@ const Remote = {
   },
   async list() {
     const { data, error } = await this.sb.from('sitios').select('*'); if (error) throw error;
-    const l = data.map(normalizar); await this.firmar(l); return l;
+    const l = data.map(normalizar); await this.firmar(l).catch(() => {}); return l;
+  },
+  async get(id) {
+    const { data, error } = await this.sb.from('sitios').select('*').eq('id', id).maybeSingle(); if (error) throw error;
+    return data && normalizar(data);
   },
   async subirFotos(fotos) {
     return Promise.all(fotos.map(async f => {
@@ -114,7 +126,15 @@ const Remote = {
   },
   async save(it) {
     it.fotos = await this.subirFotos(it.fotos);
-    const { error } = await this.sb.from('sitios').upsert(it); if (error) throw error;
+    let fila = faltanColumnas ? Object.fromEntries(Object.entries(it).filter(([k]) => !CAMPOS_NUEVOS.includes(k))) : it;
+    let { error } = await this.sb.from('sitios').upsert(fila);
+    // Si la base de datos aún no tiene las columnas nuevas, guarda lo básico y avisa.
+    if (error && /column|schema cache/i.test(error.message) && !faltanColumnas) {
+      faltanColumnas = true; toast('Falta actualizar la base de datos: estrellas y comentarios no se guardan todavía');
+      fila = Object.fromEntries(Object.entries(it).filter(([k]) => !CAMPOS_NUEVOS.includes(k)));
+      ({ error } = await this.sb.from('sitios').upsert(fila));
+    }
+    if (error) throw error;
   },
   async remove(id, it) {
     const { error } = await this.sb.from('sitios').delete().eq('id', id); if (error) throw error;
@@ -122,8 +142,75 @@ const Remote = {
     if (paths.length) this.sb.storage.from('fotos').remove(paths).catch(() => {});
   }
 };
-const DB = SHARED ? Remote : Local;
+
+/* ---------- Sin cobertura: lo que no se puede subir se guarda en el móvil y se sube después ---------- */
+const sinRed = e => !navigator.onLine || e instanceof TypeError || /fetch|network|red|timeout|Load failed/i.test(String(e && e.message));
+const Nube = {
+  pendientes: 0,
+  async cola() { return Local.run('readonly', s => s.getAll(), 'cola'); },
+  async encolar(op) { await Local.run('readwrite', s => s.add(op), 'cola'); await this.contar(); },
+  async contar() { this.pendientes = (await this.cola()).length; pintarModo(); return this.pendientes; },
+  async guardarCopia(lista) {
+    const db = await Local.open();
+    await new Promise((res, rej) => { const tx = db.transaction('nube', 'readwrite'), s = tx.objectStore('nube'); s.clear(); lista.forEach(i => s.put(i)); tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
+  },
+  // Aplica los cambios pendientes sobre la lista para verlos aunque no se hayan subido.
+  aplicar(lista, cola) {
+    for (const op of cola) {
+      lista = lista.filter(i => i.id !== (op.it ? op.it.id : op.id));
+      if (op.tipo === 'save') lista.push(normalizar(structuredClone(op.it)));
+    }
+    return lista;
+  },
+  async list() {
+    await this.subir();
+    let lista;
+    try { lista = await Remote.list(); this.guardarCopia(lista).catch(() => {}); }
+    catch (e) { if (!sinRed(e)) throw e; lista = (await Local.run('readonly', s => s.getAll(), 'nube')).map(normalizar); toast('Sin cobertura: te enseño lo último guardado en el móvil'); }
+    return this.aplicar(lista, await this.cola());
+  },
+  async save(it) {
+    if ((await this.contar()) === 0) {
+      try { const c = structuredClone(it); await Remote.save(c); it.fotos = c.fotos; return; }
+      catch (e) { if (!sinRed(e)) throw e; }
+    }
+    await this.encolar({ tipo: 'save', it: structuredClone(it), t: Date.now() });
+    toast('Sin cobertura: guardado en el móvil, se subirá solo');
+  },
+  async remove(id, it) {
+    if ((await this.contar()) === 0) {
+      try { return await Remote.remove(id, it); } catch (e) { if (!sinRed(e)) throw e; }
+    }
+    await this.encolar({ tipo: 'remove', id, it: null, fotos: it ? it.fotos : [], t: Date.now() });
+  },
+  subiendo: false,
+  async subir() {
+    if (this.subiendo || !Remote.sb) return;
+    this.subiendo = true;
+    try {
+      const cola = await this.cola(); let n = 0;
+      for (const op of cola) {
+        try {
+          if (op.tipo === 'save') await Remote.save(op.it); else await Remote.remove(op.id, { fotos: op.fotos || [] });
+          await Local.run('readwrite', s => s.delete(op.n), 'cola'); n++;
+        } catch (e) { if (sinRed(e)) break; console.warn('No se pudo subir un cambio', e); await Local.run('readwrite', s => s.delete(op.n), 'cola'); }
+      }
+      await this.contar();
+      if (n) { toast(`Subidos ${n} cambios guardados sin cobertura`); if (sheet.hidden && !draft) Remote.list().then(l => { items = l; pintar(); this.guardarCopia(l); }).catch(() => {}); }
+    } finally { this.subiendo = false; }
+  }
+};
+const DB = SHARED ? Nube : Local;
 const src = f => verFoto[f] || f;
+function pintarModo() {
+  const m = $('#modo'); if (!m) return;
+  m.textContent = Nube.pendientes ? `Sin subir: ${Nube.pendientes} cambio${Nube.pendientes > 1 ? 's' : ''}. Se subirán con cobertura` : 'Tus sitios de ruta en moto';
+  m.classList.toggle('!text-oro-400', !!Nube.pendientes);
+}
+if (SHARED) {
+  window.addEventListener('online', () => Nube.subir());
+  setInterval(() => { if (Nube.pendientes) Nube.subir(); }, 60000);
+}
 
 /* ---------- Estado ---------- */
 let items = [];
@@ -494,11 +581,12 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && !buscaBox.
 /* ---------- Hoja inferior ---------- */
 const sheet = $('#sheet'), velo = $('#velo');
 function abrir(html) {
+  sheet.onclick = null;
   sheet.innerHTML = '<div class="w-12 h-1.5 rounded-full bg-arena-300/30 mx-auto mt-2.5 mb-1"></div>' + html;
   sheet.hidden = false; velo.hidden = false; sheet.scrollTop = 0;
   sheet.classList.remove('animate-subir'); void sheet.offsetWidth; sheet.classList.add('animate-subir');
 }
-function cerrar() { sheet.hidden = true; velo.hidden = true; }
+function cerrar() { sheet.hidden = true; velo.hidden = true; sheet.onclick = null; if (planLinea) { planLinea.remove(); planLinea = null; } }
 velo.onclick = cerrar;
 const cab = t => `<div class="sticky -top-px z-10 bg-cuero-900 flex items-start gap-3 pt-2 pb-3">
   <h2 class="flex-1 font-tit font-bold text-[28px] leading-tight text-arena-50 break-words">${t}</h2>
@@ -529,6 +617,7 @@ function verSitio(id) {
       <span class="inline-flex items-center gap-1.5 rounded-full pl-1 pr-3 py-1 text-sm font-bold text-cuero-950" style="background:${e.c}"><span class="grid place-items-center w-6 h-6">${svg(it.estado, 'w-4 h-4')}</span>${e.n}</span>
       <span class="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-sm font-semibold bg-cuero-700 text-arena-100">${svg(it.categoria, 'w-4 h-4 text-oro-400')}${CATS[it.categoria]}</span>
     </div>
+    ${it.valoracion || it.asfalto ? `<div class="flex flex-wrap items-center gap-3 mt-3">${it.valoracion ? `<span class="flex">${estrellas(it.valoracion)}</span>` : ''}${it.asfalto ? `<span class="text-sm font-semibold text-arena-200">${svg('carretera', 'w-4 h-4 inline -mt-0.5 text-oro-400')} ${ASFALTO[it.asfalto] || ''}</span>` : ''}</div>` : ''}
     <p class="text-sm text-arena-400 mt-3">${it.autor ? 'Marcado por <b class="text-arena-200">' + esc(it.autor) + '</b> · ' : ''}${fecha(it.creado)}${d ? ' · a ' + d + ' de ti' : ''}</p>
     ${it.fotos.length ? `<div class="galeria flex gap-3 overflow-x-auto -mx-5 px-5 mt-4">${it.fotos.map(f => `<img src="${esc(src(f))}" alt="Foto de ${esc(it.nombre)}" loading="lazy" class="shrink-0 w-[85%] max-w-md aspect-[4/3] object-cover rounded-2xl border border-arena-300/20">`).join('')}</div>` : ''}
     <p class="mt-4 text-[17px] leading-relaxed whitespace-pre-wrap break-words text-arena-100">${it.descripcion ? esc(it.descripcion) : '<span class="text-arena-400">Sin descripción.</span>'}</p>
@@ -536,9 +625,18 @@ function verSitio(id) {
     <div class="grid grid-cols-2 gap-2 mt-6">
       ${it.lat != null ? `<a class="btn-main col-span-2" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${it.lat},${it.lng}">${svg('carretera')}Cómo llegar</a>` : ''}
       ${it.estado !== 'visitado' ? `<button class="btn-sec col-span-2" data-a="visto">${svg('visitado')}Ya he estado aquí</button>` : ''}
+      <button class="btn-sec" data-a="gpx">Enviar GPX</button>
+      <button class="btn-sec" data-a="plan">${plan.includes(it.id) ? 'Quitar de la salida' : 'Añadir a la salida'}</button>
       <button class="btn-sec" data-a="editar">Editar</button>
       <button class="btn-peligro" data-a="borrar">Borrar</button>
-    </div>`);
+    </div>
+    <h3 class="etiqueta">Comentarios</h3>
+    <div class="space-y-2">${it.comentarios.length ? it.comentarios.map(c => `<div class="rounded-xl bg-cuero-800 px-3 py-2"><p class="text-xs text-arena-400"><b class="text-arena-200">${esc(c.autor)}</b> · ${fecha(c.t)}</p><p class="whitespace-pre-wrap break-words">${esc(c.texto)}</p></div>`).join('') : '<p class="text-sm text-arena-400">Nadie ha comentado todavía. Cuenta cómo estaba la última vez.</p>'}</div>
+    <form id="fCom" class="flex gap-2 mt-3"><input class="campo" id="cTexto" maxlength="600" placeholder="Ej.: El domingo estaba cortada por obras" required><button class="btn-main shrink-0" type="submit">Enviar</button></form>`);
+  sheet.querySelector('[data-a=gpx]').onclick = () => exportarSitio(it);
+  sheet.querySelector('[data-a=plan]').onclick = e => { plan = plan.includes(it.id) ? plan.filter(x => x !== it.id) : [...plan, it.id]; store.set('plan', plan);
+    e.currentTarget.textContent = plan.includes(it.id) ? 'Quitar de la salida' : 'Añadir a la salida'; toast(plan.includes(it.id) ? `Añadido a la salida (${plan.length} paradas)` : 'Quitado de la salida'); };
+  $('#fCom').onsubmit = e => { e.preventDefault(); const t = $('#cTexto').value.trim(); if (t) comentar(it, t); };
   const visto = sheet.querySelector('[data-a=visto]');
   if (visto) visto.onclick = () => guardar({ ...it, estado: 'visitado', visitado: new Date().toISOString() }, 'Marcado como visitado').then(ok => ok && verSitio(it.id));
   sheet.querySelector('[data-a=editar]').onclick = () => formulario(structuredClone(it));
@@ -585,6 +683,11 @@ function formulario(it) {
         <button type="button" data-k="${k}" aria-pressed="${it.categoria === k}"
           class="flex flex-col items-center justify-center gap-1 min-h-[72px] p-1.5 rounded-xl border border-arena-300/15 bg-cuero-950/50 text-[12.5px] leading-tight font-semibold text-center transition active:scale-95 aria-pressed:bg-oxido-500 aria-pressed:border-oxido-400 aria-pressed:text-white">
           ${svg(k, 'w-6 h-6')}<span>${n}</span></button>`).join('')}</div>
+      <label class="etiqueta">Valoración</label>
+      <div class="flex gap-1" id="fVal">${[1, 2, 3, 4, 5].map(k => `<button type="button" data-v="${k}" class="w-11 h-11 grid place-items-center rounded-xl active:scale-90 transition" aria-label="${k} estrellas"></button>`).join('')}</div>
+      <label class="etiqueta">Estado del asfalto <span class="normal-case tracking-normal text-arena-400">(si es carretera)</span></label>
+      <div class="flex flex-wrap gap-2" id="fAsf">${Object.entries(ASFALTO).map(([k, n]) => `<button type="button" data-f="${k}" aria-pressed="${it.asfalto === k}"
+        class="px-3 min-h-[44px] rounded-full border border-arena-300/20 bg-cuero-950/50 text-sm font-semibold transition aria-pressed:bg-oro-500 aria-pressed:text-cuero-950 aria-pressed:border-oro-400">${n}</button>`).join('')}</div>
       <label class="etiqueta">Ubicación</label>
       <p class="text-sm text-arena-300 mb-2" id="fLoc"></p>
       <div class="flex flex-wrap gap-2">
@@ -601,6 +704,10 @@ function formulario(it) {
       <button class="btn-main w-full mt-7 !min-h-[58px] text-lg font-tit uppercase tracking-wider" type="submit">Guardar sitio</button>
     </form>`);
   pintarLoc(); pintarFotos();
+  const pintaVal = () => $('#fVal').querySelectorAll('[data-v]').forEach(b => { b.innerHTML = estrellas(+b.dataset.v <= (draft.valoracion || 0) ? 1 : 0, 'w-7 h-7').split('</svg>')[0] + '</svg>'; });
+  pintaVal();
+  $('#fVal').onclick = e => { const b = e.target.closest('[data-v]'); if (!b) return; draft.valoracion = draft.valoracion === +b.dataset.v ? null : +b.dataset.v; pintaVal(); };
+  $('#fAsf').onclick = e => { const b = e.target.closest('[data-f]'); if (!b) return; draft.asfalto = draft.asfalto === b.dataset.f ? null : b.dataset.f; $('#fAsf').querySelectorAll('[data-f]').forEach(x => x.setAttribute('aria-pressed', x.dataset.f === draft.asfalto)); };
   $('#fEst').onclick = e => { const b = e.target.closest('[data-e]'); if (!b) return; draft.estado = b.dataset.e; $('#fEst').querySelectorAll('[data-e]').forEach(x => x.setAttribute('aria-pressed', x === b)); };
   $('#fCat').onclick = e => { const b = e.target.closest('[data-k]'); if (!b) return; draft.categoria = b.dataset.k; $('#fCat').querySelectorAll('[data-k]').forEach(x => x.setAttribute('aria-pressed', x === b)); };
   $('#fGps').onclick = async () => { try { const p = await gps(); Object.assign(draft, { lat: p.lat, lng: p.lng, acc: p.acc, aprox: false }); pintarLoc(); map.flyTo([p.lat, p.lng]); } catch (e) { toast(e.message); } };
@@ -613,7 +720,8 @@ function formulario(it) {
     const nuevo = {
       id: draft.id, nombre: draft.nombre.trim(), categoria: draft.categoria, estado: draft.estado, descripcion: draft.descripcion.trim(),
       lat: draft.lat, lng: draft.lng, trazado: draft.trazado && draft.trazado.length > 1 ? draft.trazado : null,
-      fotos: draft.fotos, autor: draft.autor.trim(), creado: draft.creado || ahora, visitado: draft.estado === 'visitado' ? (draft.visitado || ahora) : null
+      fotos: draft.fotos, autor: draft.autor.trim(), creado: draft.creado || ahora, visitado: draft.estado === 'visitado' ? (draft.visitado || ahora) : null,
+      valoracion: draft.valoracion || null, asfalto: draft.asfalto || null, comentarios: draft.comentarios || []
     };
     store.set('autor', nuevo.autor);
     const btn = sheet.querySelector('[type=submit]'); btn.disabled = true; btn.textContent = 'Guardando…';
@@ -704,6 +812,7 @@ map.on('click', e => {
 /* ---------- Lista ---------- */
 $('#bList').onclick = () => {
   abrir(`${cab('Tus sitios')}
+    <div class="grid grid-cols-2 gap-2 mb-3"><button class="btn-sec" id="lPlan">${svg('porvisitar', 'w-4 h-4')}Planificar salida</button><button class="btn-sec" id="lDiario">${svg('ruta', 'w-4 h-4')}Diario de rutas</button></div>
     <input class="campo mb-2" id="q" type="search" placeholder="Buscar por nombre o descripción" aria-label="Buscar">
     <div id="lista"></div>`);
   const pintarLista = () => {
@@ -713,10 +822,11 @@ $('#bList').onclick = () => {
     $('#lista').innerHTML = l.length ? l.map((i, n) => `<button class="w-full flex items-center gap-3 py-3 border-b border-arena-300/10 text-left active:bg-cuero-800 rounded-lg animate-aparecer" style="animation-delay:${Math.min(n, 12) * 30}ms" data-id="${esc(i.id)}">
         ${medalla(i.categoria, i.estado, 'w-11 h-11')}
         <span class="flex-1"><strong class="block text-[17px] leading-tight font-semibold break-words">${esc(i.nombre)}</strong>
-        <small class="text-arena-400 text-sm">${CATS[i.categoria]} · ${ESTADOS[i.estado].n}${distTxt(i) ? ' · ' + distTxt(i) : ''}</small></span></button>`).join('')
+        <small class="text-arena-400 text-sm">${CATS[i.categoria]} · ${ESTADOS[i.estado].n}${distTxt(i) ? ' · ' + distTxt(i) : ''}</small></span>${i.valoracion ? `<span class="flex shrink-0">${estrellas(i.valoracion, 'w-3.5 h-3.5')}</span>` : ''}</button>`).join('')
       : `<p class="text-center text-arena-400 py-10">${items.length ? 'Nada coincide con la búsqueda o los filtros.' : 'Todavía no hay sitios. Pulsa «Marcar sitio aquí» cuando pares.'}</p>`;
   };
   $('#q').oninput = pintarLista; pintarLista();
+  $('#lPlan').onclick = planificar; $('#lDiario').onclick = diario;
   $('#lista').onclick = e => { const b = e.target.closest('[data-id]'); if (b) verSitio(b.dataset.id); };
   if (!yo) gps().then(pintarLista).catch(() => {});
 };
@@ -730,11 +840,13 @@ $('#bMenu').onclick = () => {
     ${caja('Copia de seguridad', `<p class="text-sm text-arena-200 mt-1">${items.length} sitios guardados.</p>
       <div class="flex flex-wrap gap-2 mt-3"><button class="btn-sec" id="sExp">Exportar copia</button><label class="btn-sec cursor-pointer">Importar copia<input type="file" accept=".json,application/json" id="sImp" class="hidden"></label></div>`)}
     ${SHARED ? caja('Traer sitios de antes', '<p class="text-sm text-arena-200 mt-1">Si guardaste sitios en este teléfono antes de activar la nube, súbelos aquí.</p><button class="btn-sec mt-3" id="sMig">Subir sitios del teléfono</button>') : ''}
+    ${caja('Rutas GPX', '<p class="text-sm text-arena-200 mt-1">Importa rutas o puntos de Wikiloc, OsmAnd, Google My Maps o el GPS de la moto.</p><label class="btn-sec mt-3 cursor-pointer">Importar archivo GPX<input type="file" accept=".gpx,application/gpx+xml,application/xml,text/xml" id="sGpx" class="hidden"></label>')}
     <button class="btn-sec w-full mt-3" id="sGuia">Ver cómo funciona</button>
     ${NATIVO ? '' : caja('App de Android', '<p class="text-sm text-arena-200 mt-1">Con la app, las rutas se siguen grabando con la pantalla apagada. Descarga el archivo en el móvil, ábrelo y acepta instalar «apps de origen desconocido».</p><a class="btn-main mt-3" href="https://github.com/FranciscoLago/TitoSitio/releases/download/android/TitoSitio.apk">Descargar app (APK)</a>')}
     ${caja('Añadir a la pantalla de inicio', '<p class="text-sm text-arena-200 mt-1">En Android: menú ⋮ del navegador y «Añadir a pantalla de inicio». En iPhone: botón Compartir y «Añadir a pantalla de inicio». Se abrirá como una app.</p>')}
     <p class="text-xs text-arena-400 mt-4">Mapas de OpenStreetMap, OpenTopoMap y Esri. Cambia el estilo con el botón de capas.</p>`);
   $('#sGuia').onclick = guia;
+  $('#sGpx').onchange = e => { const f = e.target.files[0]; if (f) importarGpx(f); };
   $('#sExp').onclick = () => {
     const blob = new Blob([JSON.stringify({ app: 'titositio', version: 2, exportado: new Date().toISOString(), sitios: items }, null, 1)], { type: 'application/json' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
@@ -767,6 +879,181 @@ $('#bMenu').onclick = () => {
   }
 };
 
+
+/* ---------- Compartir o descargar un archivo (GPX) ---------- */
+const PLUG = n => NATIVO ? (CAP.registerPlugin ? CAP.registerPlugin(n) : CAP.Plugins[n]) : null;
+async function compartirArchivo(nombre, texto, mime = 'application/gpx+xml') {
+  const FS = PLUG('Filesystem'), SH = PLUG('Share');
+  if (FS && SH) {
+    try {
+      const { uri } = await FS.writeFile({ path: nombre, data: texto, directory: 'CACHE', encoding: 'utf8' });
+      await SH.share({ title: nombre, files: [uri], dialogTitle: 'Enviar ruta' });
+      return;
+    } catch (e) { if (/cancel/i.test(e.message)) return; console.warn(e); }
+  }
+  const file = new File([texto], nombre, { type: mime });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: nombre }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = nombre; document.body.append(a); a.click(); a.remove();
+  toast(NATIVO ? 'Actualiza la app de Android para poder enviar archivos' : 'Archivo descargado');
+}
+
+/* ---------- GPX: exportar ---------- */
+const xml = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
+const nombreArchivo = n => (n || 'ruta').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').toLowerCase().slice(0, 50) + '.gpx';
+function gpx(nombre, { wpts = [], trk = null, rte = null }) {
+  const pt = (tag, p, extra = '') => `<${tag} lat="${(+p[0]).toFixed(6)}" lon="${(+p[1]).toFixed(6)}">${extra}</${tag}>`;
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="Tito Sitio" xmlns="http://www.topografix.com/GPX/1/1">
+<metadata><name>${xml(nombre)}</name><time>${new Date().toISOString()}</time></metadata>
+${wpts.map(w => pt('wpt', [w.lat, w.lng], `<name>${xml(w.nombre)}</name>${w.desc ? `<desc>${xml(w.desc)}</desc>` : ''}`)).join('\n')}
+${rte ? `<rte><name>${xml(nombre)}</name>\n${rte.map(w => pt('rtept', [w.lat, w.lng], `<name>${xml(w.nombre)}</name>`)).join('\n')}\n</rte>` : ''}
+${trk ? `<trk><name>${xml(nombre)}</name><trkseg>\n${trk.map(p => pt('trkpt', p)).join('\n')}\n</trkseg></trk>` : ''}
+</gpx>`;
+}
+function exportarSitio(it) {
+  const desc = [CATS[it.categoria], ESTADOS[it.estado].n, it.descripcion].filter(Boolean).join(' · ');
+  const tieneTraza = it.trazado && it.trazado.length > 1;
+  compartirArchivo(nombreArchivo(it.nombre), gpx(it.nombre, { wpts: tieneTraza ? [] : [{ lat: it.lat, lng: it.lng, nombre: it.nombre, desc }], trk: tieneTraza ? it.trazado : null }));
+}
+const kmTraza = t => { let k = 0; for (let i = 1; i < (t || []).length; i++) k += distKm({ lat: t[i - 1][0], lng: t[i - 1][1] }, { lat: t[i][0], lng: t[i][1] }); return k; };
+
+/* ---------- GPX: importar (Wikiloc, OsmAnd, GPS de la moto) ---------- */
+async function importarGpx(file) {
+  try {
+    const doc = new DOMParser().parseFromString(await file.text(), 'application/xml');
+    if (doc.querySelector('parsererror')) throw new Error('el archivo no es un GPX válido');
+    const num = (el, a) => parseFloat(el.getAttribute(a));
+    let traza = [...doc.querySelectorAll('trkpt, rtept')].map(p => [num(p, 'lat'), num(p, 'lon')]).filter(p => !isNaN(p[0]) && !isNaN(p[1]));
+    const nombre = (doc.querySelector('trk > name, rte > name, metadata > name')?.textContent || file.name.replace(/\.gpx$/i, '')).trim();
+    const wpts = [...doc.querySelectorAll('wpt')].map(w => ({ lat: num(w, 'lat'), lng: num(w, 'lon'), nombre: (w.querySelector('name')?.textContent || 'Punto').trim(), desc: (w.querySelector('desc')?.textContent || '').trim() }));
+    if (traza.length > 1) {
+      const km = kmTraza(traza); traza = simplificar(traza.map(p => [+p[0].toFixed(6), +p[1].toFixed(6)]), .00008);
+      cerrar();
+      formulario({ id: uid(), nombre, categoria: 'ruta', estado: 'porvisitar', descripcion: `Ruta importada de ${file.name} (${fmtKm(km)} km).`, fotos: [], trazado: traza,
+        autor: store.get('autor', ''), lat: traza[0][0], lng: traza[0][1], comentarios: [] });
+      map.fitBounds(L.latLngBounds(traza), { padding: [40, 40] });
+      if (wpts.length) toast(`La ruta tiene ${wpts.length} puntos marcados: guárdala y vuelve a importar si los quieres como sitios`);
+      return;
+    }
+    if (!wpts.length) throw new Error('no tiene ni ruta ni puntos');
+    let n = 0;
+    for (const w of wpts) {
+      const it = normalizar({ id: uid(), nombre: w.nombre, categoria: 'otro', estado: 'porvisitar', descripcion: w.desc, lat: w.lat, lng: w.lng, fotos: [], trazado: null,
+        autor: store.get('autor', ''), creado: new Date().toISOString(), actualizado: new Date().toISOString() });
+      await DB.save(it); items.push(it); n++;
+    }
+    pintar(); cerrar(); toast(`Importados ${n} sitios por visitar`);
+    map.fitBounds(L.latLngBounds(wpts.map(w => [w.lat, w.lng])), { padding: [40, 40], maxZoom: 14 });
+  } catch (e) { toast('No se pudo importar: ' + e.message); }
+}
+
+/* ---------- Planificar salida ---------- */
+let plan = store.get('plan', []);
+function planificar() {
+  const cand = items.filter(i => i.lat != null);
+  const pinta = () => {
+    plan = plan.filter(id => cand.some(i => i.id === id)); store.set('plan', plan);
+    const ord = [...plan.map(id => cand.find(i => i.id === id)), ...cand.filter(i => !plan.includes(i.id)).sort((a, b) =>
+      (a.estado === 'porvisitar' ? 0 : 1) - (b.estado === 'porvisitar' ? 0 : 1) || (yo ? distKm(yo, a) - distKm(yo, b) : 0))];
+    $('#plLista').innerHTML = ord.map(i => { const n = plan.indexOf(i.id);
+      return `<button class="w-full flex items-center gap-3 py-2.5 border-b border-arena-300/10 text-left" data-p="${esc(i.id)}">
+        <span class="w-8 h-8 shrink-0 grid place-items-center rounded-full font-tit font-bold ${n >= 0 ? 'bg-oxido-500 text-white' : 'border border-arena-300/30 text-arena-400'}">${n >= 0 ? n + 1 : '+'}</span>
+        ${medalla(i.categoria, i.estado, 'w-9 h-9')}
+        <span class="flex-1"><b class="block leading-tight break-words">${esc(i.nombre)}</b><small class="text-arena-400">${ESTADOS[i.estado].n}${distTxt(i) ? ' · ' + distTxt(i) : ''}</small></span></button>`; }).join('')
+      || '<p class="text-arena-400 py-6 text-center">Aún no hay sitios para planificar.</p>';
+    const sel = plan.map(id => cand.find(i => i.id === id));
+    let km = 0; for (let k = 1; k < sel.length; k++) km += distKm(sel[k - 1], sel[k]);
+    $('#plRes').textContent = sel.length ? `${sel.length} paradas · unos ${fmtKm(km * 1.3)} km por carretera` : 'Toca los sitios en el orden en que quieres visitarlos.';
+    sheet.querySelectorAll('[data-pl]').forEach(b => b.disabled = !sel.length);
+    if (planLinea) planLinea.remove();
+    planLinea = sel.length > 1 ? L.polyline(sel.map(i => [i.lat, i.lng]), { color: '#e8b65a', weight: 4, dashArray: '2 10', lineCap: 'round' }).addTo(map) : null;
+  };
+  abrir(`${cab('Planificar salida')}
+    <p class="text-arena-300 text-sm" id="plRes"></p>
+    <div class="grid grid-cols-2 gap-2 mt-3">
+      <button class="btn-main col-span-2" data-pl="maps">${svg('carretera')}Abrir en Google Maps</button>
+      <button class="btn-sec" data-pl="ordenar">Ordenar por cercanía</button>
+      <button class="btn-sec" data-pl="gpx">Enviar GPX</button>
+      <button class="btn-sec col-span-2" data-pl="vaciar">Empezar de cero</button>
+    </div>
+    <div id="plLista" class="mt-3"></div>`);
+  pinta();
+  sheet.onclick = e => {
+    const p = e.target.closest('[data-p]')?.dataset.p, a = e.target.closest('[data-pl]')?.dataset.pl;
+    if (p) { plan = plan.includes(p) ? plan.filter(x => x !== p) : [...plan, p]; pinta(); return; }
+    const sel = plan.map(id => cand.find(i => i.id === id));
+    if (a === 'vaciar') { plan = []; pinta(); }
+    else if (a === 'ordenar') {
+      let actual = yo || sel[0]; const resto = [...sel], ord = [];
+      while (resto.length) { resto.sort((x, y) => distKm(actual, x) - distKm(actual, y)); actual = resto.shift(); ord.push(actual); }
+      plan = ord.map(i => i.id); pinta();
+    } else if (a === 'maps') {
+      if (sel.length > 10) toast('Google Maps solo admite 10 paradas: abro las 10 primeras');
+      const s = sel.slice(0, 10), c = i => `${i.lat},${i.lng}`;
+      const url = `https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=${c(s[s.length - 1])}` + (s.length > 1 ? '&waypoints=' + encodeURIComponent(s.slice(0, -1).map(c).join('|')) : '');
+      window.open(url, '_blank');
+    } else if (a === 'gpx') {
+      const nombre = 'Salida ' + new Date().toLocaleDateString('es-ES', { day: 'numeric', month: 'long' });
+      const pts = sel.map(i => ({ lat: i.lat, lng: i.lng, nombre: i.nombre, desc: CATS[i.categoria] }));
+      compartirArchivo(nombreArchivo(nombre), gpx(nombre, { wpts: pts, rte: pts }));
+    }
+  };
+}
+let planLinea = null;
+
+/* ---------- Diario de rutas ---------- */
+function diario() {
+  const rutas = items.filter(i => i.trazado && i.trazado.length > 1);
+  const kmDe = i => kmTraza(i.trazado);
+  const kmTot = rutas.reduce((s, i) => s + kmDe(i), 0);
+  const kmCurvas = rutas.filter(i => ['carretera', 'ruta'].includes(i.categoria)).reduce((s, i) => s + kmDe(i), 0);
+  const cuenta = f => items.filter(f).length;
+  const vis = cuenta(i => i.estado === 'visitado'), fotos = items.reduce((s, i) => s + i.fotos.length, 0);
+  // km por mes (últimos 6)
+  const meses = [...Array(6)].map((_, k) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 5 + k); return { y: d.getFullYear(), m: d.getMonth(), n: d.toLocaleDateString('es-ES', { month: 'short' }).replace('.', ''), km: 0 }; });
+  rutas.forEach(i => { const d = new Date(i.visitado || i.creado); const m = meses.find(x => x.y === d.getFullYear() && x.m === d.getMonth()); if (m) m.km += kmDe(i); });
+  const maxKm = Math.max(1, ...meses.map(m => m.km));
+  const MED = [
+    ['otro', 'Primer sitio', 'Marca tu primer sitio', items.length, 1],
+    ['ruta', 'Primera ruta', 'Graba o importa una ruta', rutas.length, 1],
+    ['visitado', 'Explorador', 'Visita 10 sitios', vis, 10],
+    ['mirador', 'Ojo de halcón', 'Marca 5 miradores', cuenta(i => i.categoria === 'mirador'), 5],
+    ['comida', 'Ventero', 'Marca 5 ventas o restaurantes', cuenta(i => i.categoria === 'comida'), 5],
+    ['pueblo', 'Trotamundos', 'Visita 10 pueblos', cuenta(i => i.categoria === 'pueblo' && i.estado === 'visitado'), 10],
+    ['carretera', 'Rey de las curvas', '100 km de carreteras y rutas', Math.floor(kmCurvas), 100],
+    ['repetir', 'Clásicos', '5 sitios para repetir', cuenta(i => i.estado === 'repetir'), 5],
+    ['foto', 'Fotógrafo', 'Sube 20 fotos', fotos, 20],
+    ['naturaleza', 'Mil kilómetros', 'Graba 1.000 km', Math.floor(kmTot), 1000],
+    ['otro', 'Cartógrafo', 'Marca 50 sitios', items.length, 50],
+    ['monumento', 'Historiador', 'Visita 5 castillos o monumentos', cuenta(i => i.categoria === 'monumento' && i.estado === 'visitado'), 5]
+  ];
+  const dato = (n, t) => `<div class="rounded-2xl bg-cuero-800 border border-arena-300/10 p-3"><b class="block font-tit text-3xl text-oro-400 leading-none">${n}</b><span class="text-sm text-arena-300">${t}</span></div>`;
+  abrir(`${cab('Diario de rutas')}
+    <div class="grid grid-cols-2 gap-2">${dato(fmtKm(kmTot), 'km en rutas')}${dato(rutas.length, 'rutas guardadas')}${dato(items.length, 'sitios marcados')}${dato(vis, 'sitios visitados')}</div>
+    <h3 class="etiqueta">Kilómetros por mes</h3>
+    <div class="flex items-end gap-2 h-32 px-1">${meses.map(m => `<div class="flex-1 flex flex-col items-center justify-end h-full gap-1">
+      <span class="text-[11px] text-arena-300">${m.km ? fmtKm(m.km) : ''}</span>
+      <div class="w-full rounded-t-md bg-gradient-to-t from-oxido-600 to-oxido-400" style="height:${Math.max(3, m.km / maxKm * 100)}%"></div>
+      <span class="text-xs text-arena-400 capitalize">${m.n}</span></div>`).join('')}</div>
+    <h3 class="etiqueta">Medallas</h3>
+    <div class="grid grid-cols-3 gap-2">${MED.map(([ic, t, d, v, meta]) => { const ok = v >= meta;
+      return `<div class="rounded-2xl p-2.5 text-center border ${ok ? 'bg-cuero-700 border-oro-400/50' : 'bg-cuero-800/60 border-arena-300/10 opacity-60'}" title="${d}">
+        <span class="mx-auto mb-1 w-11 h-11 grid place-items-center rounded-full ${ok ? 'bg-gradient-to-br from-oro-400 to-oxido-500 text-cuero-950' : 'bg-cuero-950 text-arena-400'}">${svg(ic, 'w-6 h-6')}</span>
+        <b class="block text-[13px] leading-tight">${t}</b><small class="text-[11px] text-arena-400 leading-tight block mt-0.5">${ok ? d : `${Math.min(v, meta)}/${meta}`}</small></div>`; }).join('')}</div>`);
+}
+
+/* ---------- Estrellas, asfalto y comentarios ---------- */
+const ASFALTO = { bueno: 'Asfalto bueno', regular: 'Regular', malo: 'Malo, con baches', tierra: 'Gravilla o tierra' };
+const estrellas = (n, cls = 'w-5 h-5') => [1, 2, 3, 4, 5].map(k => `<svg viewBox="0 0 24 24" class="${cls} ${k <= (n || 0) ? 'text-oro-400' : 'text-arena-300/25'}" fill="currentColor"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></svg>`).join('');
+async function comentar(it, texto) {
+  const autor = store.get('autor', '') || 'Anónimo';
+  let base = it;
+  if (SHARED && navigator.onLine) { try { base = (await Remote.get(it.id)) || it; } catch {} }
+  const nuevo = { ...base, comentarios: [...(base.comentarios || []), { autor, texto, t: new Date().toISOString() }] };
+  if (await guardar(nuevo, 'Comentario añadido')) verSitio(it.id);
+}
 
 /* ---------- Guía rápida ---------- */
 function guia() {
@@ -818,6 +1105,7 @@ async function cargar() {
     try { const ses = await Remote.init(); if (!ses) return pantallaLogin(); }
     catch { toast('No hay conexión con la nube'); return; }
   }
+  if (SHARED) await Nube.contar().catch(() => {});
   await cargar();
   if (rec) { empezarRec(true); toast('Seguimos grabando la ruta'); }
   else if (!store.get('guiaVista', false)) guia();
