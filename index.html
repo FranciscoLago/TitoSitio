@@ -17,7 +17,7 @@
 <link rel="stylesheet" href="vendor/maplibre/maplibre-gl.css">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rye&family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700&display=swap">
-<link rel="stylesheet" href="styles.css?v=17">
+<link rel="stylesheet" href="styles.css?v=19">
 </head>
 <body>
 <div id="intro" aria-hidden="true">
@@ -55,7 +55,7 @@
 <div id="busca" hidden class="fixed z-[700] left-3 right-3 top-[calc(var(--top)+10px)] max-w-2xl mx-auto vidrio !bg-cuero-900/95 rounded-2xl p-2 animate-aparecer">
   <div class="flex items-center gap-2">
     <svg viewBox="0 0 24 24" class="w-5 h-5 ml-2 shrink-0 text-oro-400" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg>
-    <input id="buscaIn" type="search" enterkeyhint="search" autocomplete="off" placeholder="Pueblo, carretera, sitio… (ej.: Archidona, A-461)" class="flex-1 bg-transparent min-h-[48px] text-base outline-none placeholder:text-arena-400/70" aria-label="Buscar en el mapa">
+    <input id="buscaIn" type="search" enterkeyhint="search" autocomplete="off" placeholder="Pueblo, restaurante, gasolinera, carretera… (ej.: venta, A-461)" class="flex-1 bg-transparent min-h-[48px] text-base outline-none placeholder:text-arena-400/70" aria-label="Buscar en el mapa">
     <button id="buscaX" class="redondo !w-11 !h-11 shrink-0" aria-label="Cerrar buscador"><svg viewBox="0 0 24 24" class="w-5 h-5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
   </div>
   <div id="buscaRes" class="max-h-[60vh] overflow-y-auto sinbarra"></div>
@@ -119,8 +119,8 @@
 <script src="vendor/maplibre/maplibre-gl.js"></script>
 <script src="vendor/maplibre/leaflet-maplibre-gl.js"></script>
 <script src="vendor/supabase/supabase.js"></script>
-<script src="config.js?v=17"></script>
-<script src="app.js?v=17"></script>
+<script src="config.js?v=19"></script>
+<script src="app.js?v=19"></script>
 <script>if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));</script>
 </body>
 </html>

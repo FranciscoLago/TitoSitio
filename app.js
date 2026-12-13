@@ -300,7 +300,7 @@ const lineas = L.layerGroup().addTo(map);
 
 const pinIcon = (it, nuevo) => L.divIcon({
   className: 'pin' + (nuevo ? ' nuevo' : ''), iconSize: [44, 44], iconAnchor: [22, 54],
-  html: `<div class="cuerpo" style="--c:${ESTADOS[it.estado].c}">${svg(it.categoria, '')}</div>` + (map.getZoom() >= 11 ? `<span class="nombre">${esc(it.nombre)}</span>` : '')
+  html: `<div class="cuerpo" style="--c:${ESTADOS[it.estado].c}">${svg(it.categoria, '')}</div>` + (map.getZoom() >= 13 ? `<span class="nombre">${esc(it.nombre)}</span>` : '')
 });
 function pintar() {
   Object.values(markers).forEach(m => m.remove());
@@ -320,7 +320,12 @@ function pintar() {
   pintarChips();
 }
 let lastZ = map.getZoom();
-map.on('zoomend', () => { const z = map.getZoom(); if ((z >= 11) !== (lastZ >= 11)) pintar(); lastZ = z; });
+// Tamaño de los pines según el zoom: pequeños de lejos, algo mayores de cerca (como Google Maps).
+const pinK = z => z <= 8 ? .48 : z <= 10 ? .58 : z <= 12 ? .68 : z <= 14 ? .78 : .86;
+const escalarPines = () => map.getContainer().style.setProperty('--pin-k', pinK(map.getZoom()));
+escalarPines();
+map.on('zoom', escalarPines);
+map.on('zoomend', () => { const z = map.getZoom(); if ((z >= 13) !== (lastZ >= 13)) pintar(); lastZ = z; });
 
 function pintarChips() {
   const nCat = fCat.size, total = Object.keys(CATS).length;
@@ -522,19 +527,62 @@ function simplificar(pts, tol) {
 const buscaBox = $('#busca'), buscaIn = $('#buscaIn'), buscaRes = $('#buscaRes');
 let buscaT = null, buscaN = 0, buscaMarca = null;
 function abrirBusca() { buscaBox.hidden = false; buscaIn.value = ''; buscaRes.innerHTML = ''; setTimeout(() => buscaIn.focus(), 50); }
-function cerrarBusca() { buscaBox.hidden = true; buscaIn.blur(); }
+let buscaModo = null;  // 'form': estamos eligiendo la ubicación de un sitio nuevo
+function cerrarBusca() { buscaBox.hidden = true; buscaIn.blur(); buscaIn.placeholder = 'Pueblo, restaurante, gasolinera, carretera… (ej.: venta, A-461)';
+  if (buscaModo === 'form') { buscaModo = null; if (draft && draft.lat != null) formulario(draft); else draft = null; } }
 $('#bBusca').onclick = abrirBusca;
 $('#buscaX').onclick = cerrarBusca;
 const tipoLugar = p => {
   const k = p.osm_key, v = p.osm_value;
-  if (k === 'highway') return 'Carretera';
+  if (k === 'highway') return p.type === 'street' && !/^(motorway|trunk|primary|secondary|tertiary)$/.test(v) ? 'Calle' : 'Carretera';
   if (k === 'place') return { city: 'Ciudad', town: 'Pueblo', village: 'Pueblo', hamlet: 'Aldea', locality: 'Paraje' }[v] || 'Lugar';
   if (k === 'natural') return { peak: 'Pico', water: 'Agua', spring: 'Fuente' }[v] || 'Naturaleza';
   if (k === 'tourism') return v === 'viewpoint' ? 'Mirador' : 'Turismo';
   if (k === 'historic') return 'Monumento';
-  if (k === 'amenity') return { fuel: 'Gasolinera', restaurant: 'Restaurante', cafe: 'Café', bar: 'Bar' }[v] || 'Servicio';
+  if (k === 'amenity') return { fuel: 'Gasolinera', restaurant: 'Restaurante', cafe: 'Café', bar: 'Bar', pub: 'Bar', fast_food: 'Comida rápida', drinking_water: 'Fuente', pharmacy: 'Farmacia', parking: 'Aparcamiento' }[v] || 'Servicio';
+  if (k === 'tourism') return { hotel: 'Hotel', guest_house: 'Casa rural', hostel: 'Albergue', camp_site: 'Camping', chalet: 'Casa rural' }[v] || 'Turismo';
+  if (k === 'shop') return { motorcycle: 'Tienda de motos', car_repair: 'Taller', supermarket: 'Supermercado' }[v] || 'Tienda';
   return 'Lugar';
 };
+// Qué categoría de Tito Sitio le pega a un lugar de OpenStreetMap
+const catDe = (k, v, nombre = '') => /^venta\b/i.test(nombre) ? 'comida' :
+  k === 'amenity' ? ({ restaurant: 'comida', fast_food: 'comida', bar: 'cafe', pub: 'cafe', cafe: 'cafe', fuel: 'gasolinera', drinking_water: 'agua' }[v] || 'otro') :
+  k === 'tourism' ? (v === 'viewpoint' ? 'mirador' : /hotel|guest_house|hostel|camp_site|chalet|apartment/.test(v) ? 'dormir' : 'otro') :
+  k === 'shop' ? (/motorcycle|car_repair/.test(v) ? 'taller' : 'otro') : k === 'historic' ? 'monumento' :
+  k === 'natural' ? (/spring|water/.test(v) ? 'agua' : 'naturaleza') : k === 'waterway' ? 'agua' : k === 'place' ? 'pueblo' : k === 'highway' ? 'carretera' : 'otro';
+// Búsquedas por tipo de sitio («restaurante», «venta», «gasolinera en Aracena»…) van a Overpass, que busca negocios cerca.
+const TIPOS_BUSCA = [
+  [/^(restaurantes?|comer|comida|almorzar|cenar)$/, '["amenity"~"^(restaurant|fast_food)$"]'],
+  [/^ventas?$/, '["amenity"~"^(restaurant|bar|cafe|pub)$"]["name"~"^venta",i]'],
+  [/^(bar|bares|tapas|tapear|cervezas?)$/, '["amenity"~"^(bar|pub|restaurant)$"]'],
+  [/^(caf[eé]s?|cafeter[ií]as?|desayunos?|desayunar)$/, '["amenity"~"^(cafe|bar)$"]'],
+  [/^(gasolineras?|gasolina|combustible|repostar)$/, '["amenity"="fuel"]'],
+  [/^(hotel(es)?|hostal(es)?|dormir|alojamientos?|casas? rural(es)?|albergues?)$/, '["tourism"~"^(hotel|guest_house|hostel|chalet|motel)$"]'],
+  [/^(camping|campings)$/, '["tourism"="camp_site"]'],
+  [/^(miradore?s?|vistas)$/, '["tourism"="viewpoint"]'],
+  [/^(talleres?|mec[aá]nicos?|motos?|neum[aá]ticos?)$/, '["shop"~"^(motorcycle|car_repair|tyres)$"]'],
+  [/^(fuentes?|agua)$/, '["amenity"="drinking_water"]'],
+  [/^(castillos?|monumentos?)$/, '["historic"~"^(castle|monument|fort|ruins)$"]'],
+  [/^(farmacias?)$/, '["amenity"="pharmacy"]'],
+  [/^(supermercados?|tiendas?)$/, '["shop"~"^(supermarket|convenience)$"]']
+];
+async function buscarNegocios(q, c) {
+  const [que, donde] = q.toLowerCase().split(/\s+(?:en|cerca de|por)\s+/);
+  const t = TIPOS_BUSCA.find(([re]) => re.test(que.trim())); if (!t) return null;
+  let centro = c, lugar = '';
+  if (donde) { const pl = (await buscarLugares(donde, c, true)).find(f => f.esPueblo) || (await buscarLugares(donde, c, true))[0]; if (pl) { centro = { lat: pl.lat, lng: pl.lng }; lugar = pl.nombre; } }
+  const radio = donde ? 6000 : 20000;
+  const consulta = `[out:json][timeout:20];nwr${t[1]}["name"](around:${radio},${centro.lat.toFixed(5)},${centro.lng.toFixed(5)});out center 60;`;
+  const r = await fetch('https://overpass-api.de/api/interpreter', { method: 'POST', body: 'data=' + encodeURIComponent(consulta), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+  const j = await r.json();
+  return j.elements.map(e => {
+    const lat = e.lat ?? e.center?.lat, lng = e.lon ?? e.center?.lon, tg = e.tags || {};
+    const [k, v] = ['amenity', 'tourism', 'shop', 'historic'].map(k => [k, tg[k]]).find(x => x[1]) || ['', ''];
+    const d = distKm(c, { lat, lng });
+    return { nombre: tg.name, lat, lng, caja: null, d, cat: catDe(k, v, tg.name), icono: catDe(k, v, tg.name),
+      sub: [tipoLugar({ osm_key: k, osm_value: v }), tg['addr:city'] || lugar, d < 1 ? Math.round(d * 1000) + ' m' : d.toFixed(d < 10 ? 1 : 0).replace('.', ',') + ' km'].filter(Boolean).join(' · ') };
+  }).filter(f => f.lat != null).sort((a, b) => a.d - b.d).slice(0, 20);
+}
 buscaIn.addEventListener('input', () => {
   clearTimeout(buscaT);
   const q = buscaIn.value.trim();
@@ -547,18 +595,18 @@ buscaIn.addEventListener('input', () => {
   buscaT = setTimeout(async () => {
     const n = ++buscaN, c = yo || map.getCenter();
     try {
-      const fs = await buscarLugares(q, c);
+      const fs = (await buscarNegocios(q, c).catch(() => null)) || await buscarLugares(q, c);
       if (n !== buscaN) return;
       buscaRes.innerHTML = htmlPropios + (fs.length ? fs.map((f, i) => fila(`data-g="${i}"`,
         `<span class="w-9 h-9 shrink-0 grid place-items-center rounded-full bg-cuero-700 text-oro-400">${svg(f.icono, 'w-5 h-5')}</span>`, esc(f.nombre), esc(f.sub))).join('')
-        : '<p class="px-3 py-2 text-sm text-arena-400">No aparece nada con ese nombre.</p>');
+        : '<p class="px-3 py-2 text-sm text-arena-400">No aparece nada. Prueba con «restaurante», «venta», «gasolinera en Aracena» o el nombre del sitio.</p>');
       buscaRes._fs = fs;
     } catch { if (n === buscaN) buscaRes.innerHTML = htmlPropios + '<p class="px-3 py-2 text-sm text-oxido-400">Sin conexión para buscar en el mapa.</p>'; }
   }, 450);
 });
 // Nombres de carretera tipo A-461, N-435, HU-8105 o IC8 van a Nominatim, que entiende esas matrículas; el resto a Photon.
 const esCarretera = q => /^[a-z]{1,3}[- ]?\d{1,4}$/i.test(q.replace(/\s+/g, ' ').trim());
-async function buscarLugares(q, c) {
+async function buscarLugares(q, c, soloPueblos) {
   if (esCarretera(q)) {
     const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=8&countrycodes=es&q=${encodeURIComponent(q.toUpperCase().replace(' ', '-'))}` +
       `&viewbox=${(c.lng - 3).toFixed(2)},${(c.lat + 2).toFixed(2)},${(c.lng + 3).toFixed(2)},${(c.lat - 2).toFixed(2)}`, { headers: { 'Accept-Language': 'es' } });
@@ -567,24 +615,34 @@ async function buscarLugares(q, c) {
         sub: (f.category === 'highway' ? 'Carretera · ' : '') + partes.slice(1, 4).join(' · '), lat: +f.lat, lng: +f.lon,
         caja: [[bb[0], bb[2]], [bb[1], bb[3]]], icono: f.category === 'highway' ? 'carretera' : 'otro' }; });
   }
-  const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=10&lat=${c.lat.toFixed(3)}&lon=${c.lng.toFixed(3)}&location_bias_scale=0.3&bbox=-9.6,35.8,4.5,43.9`);
-  return ((await r.json()).features || []).filter(f => f.properties.osm_value !== 'postcode' && f.properties.countrycode === 'ES').slice(0, 8).map(f => {
+  const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=15&lat=${c.lat.toFixed(3)}&lon=${c.lng.toFixed(3)}&location_bias_scale=0.2&bbox=-9.6,35.8,4.5,43.9` + (soloPueblos ? '&osm_tag=place' : ''));
+  const fs = ((await r.json()).features || []).filter(f => f.properties.osm_value !== 'postcode' && f.properties.countrycode === 'ES');
+  // Primero negocios y lugares con nombre; las calles al final
+  fs.sort((a, b) => (a.properties.osm_key === 'highway' && a.properties.type === 'street') - (b.properties.osm_key === 'highway' && b.properties.type === 'street'));
+  return fs.slice(0, 10).map(f => {
     const p = f.properties, [lng, lat] = f.geometry.coordinates, e = p.extent;
-    return { nombre: p.name || p.street || q, lat, lng, caja: e ? [[e[1], e[0]], [e[3], e[2]]] : null,
+    return { nombre: p.name || p.street || q, lat, lng, caja: e ? [[e[1], e[0]], [e[3], e[2]]] : null, cat: catDe(p.osm_key, p.osm_value, p.name), esPueblo: p.osm_key === 'place',
       sub: [tipoLugar(p), p.city !== p.name ? p.city : '', p.county || p.state, ''].filter(Boolean).join(' · '),
-      icono: p.osm_key === 'highway' ? 'carretera' : p.osm_key === 'place' ? 'pueblo' : p.osm_key === 'natural' ? 'naturaleza' : p.osm_value === 'viewpoint' ? 'mirador' : 'otro' };
+      icono: catDe(p.osm_key, p.osm_value, p.name) };
   });
 }
 buscaRes.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
+  if (buscaModo === 'form' && draft) {
+    const f = b.dataset.id ? items.find(i => i.id === b.dataset.id) : buscaRes._fs[+b.dataset.g];
+    Object.assign(draft, { lat: f.lat, lng: f.lng, aprox: false, acc: null, tocado: false, buscado: f.nombre });
+    if (!draft.nombre.trim() && !b.dataset.id) draft.nombre = f.nombre;
+    if (draft.categoria === 'carretera' && f.cat && f.cat !== 'otro' && !draft.trazado) draft.categoria = f.cat;
+    map.flyTo([f.lat, f.lng], Math.max(map.getZoom(), 15), { duration: .7 });
+    cerrarBusca(); toast('Ubicación puesta en ' + f.nombre); return;
+  }
   cerrarBusca(); siguiendo = false; pintarSeguir(); vigilar();
   if (b.dataset.id) return verSitio(b.dataset.id);
   const f = buscaRes._fs[+b.dataset.g], { lat, lng } = f;
   if (f.caja) map.flyToBounds(f.caja, { padding: [30, 30], maxZoom: 15, duration: .9 });
   else map.flyTo([lat, lng], 14, { duration: .9 });
-  if (buscaMarca) buscaMarca.remove();
-  buscaMarca = L.marker([lat, lng], { icon: L.divIcon({ className: 'busca-marca', iconSize: [26, 26] }), interactive: false }).addTo(map);
-  setTimeout(() => { buscaMarca && buscaMarca.remove(); buscaMarca = null; }, 12000);
+  // Abre el cajón en ese lugar para poder marcarlo directamente
+  abrirPunto(L.latLng(lat, lng), { nombre: f.nombre, lugar: f.sub, cat: f.cat || 'otro' });
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !buscaBox.hidden) cerrarBusca(); });
 
@@ -671,8 +729,24 @@ async function guardar(it, msg) {
 }
 
 /* ---------- Crear / editar ---------- */
-$('#bAdd').onclick = async () => {
-  const nuevo = { id: uid(), nombre: '', categoria: 'carretera', estado: 'porvisitar', descripcion: '', fotos: [], trazado: null, autor: store.get('autor', ''), lat: null, lng: null };
+// Marcar un sitio: elegir dónde (donde estoy, tocando el mapa o buscando)
+$('#bAdd').onclick = () => {
+  const nuevo = () => ({ id: uid(), nombre: '', categoria: 'carretera', estado: 'porvisitar', descripcion: '', fotos: [], trazado: null, autor: store.get('autor', ''), lat: null, lng: null });
+  const op = (a, ic, t, sub) => `<button class="w-full flex items-center gap-4 p-4 rounded-2xl bg-cuero-800 border border-arena-300/10 text-left active:scale-[.98] transition" data-m="${a}">
+    <span class="w-12 h-12 shrink-0 grid place-items-center rounded-full bg-gradient-to-br from-oro-400 to-oxido-500 text-cuero-950">${ic}</span>
+    <span><b class="block font-tit text-xl text-arena-50">${t}</b><small class="text-arena-300">${sub}</small></span></button>`;
+  abrir(`${cab('¿Dónde está el sitio?')}<div class="grid gap-2 animate-aparecer">
+    ${op('gps', svg('mirador', 'w-6 h-6'), 'Donde estoy ahora', 'Usa tu GPS. Lo normal si estás parado en el sitio.')}
+    ${op('mapa', svg('porvisitar', 'w-6 h-6'), 'Tocar en el mapa', 'Toca el punto exacto en el mapa.')}
+    ${op('buscar', '<svg viewBox="0 0 24 24" class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg>', 'Buscar el lugar', 'Por nombre: una venta, un pueblo, una gasolinera…')}</div>`);
+  sheet.onclick = e => {
+    const m = e.target.closest('[data-m]')?.dataset.m; if (!m) return;
+    if (m === 'gps') marcarAqui(nuevo());
+    else if (m === 'mapa') { draft = nuevo(); empezarPick('punto'); }
+    else { draft = nuevo(); sheet.hidden = true; velo.hidden = true; buscaModo = 'form'; abrirBusca(); buscaIn.placeholder = 'Busca el sitio que quieres marcar…'; }
+  };
+};
+async function marcarAqui(nuevo) {
   toast('Buscando tu ubicación…');
   try { const p = await gps(); Object.assign(nuevo, { lat: p.lat, lng: p.lng, acc: p.acc }); map.flyTo([p.lat, p.lng], Math.max(map.getZoom(), 16), { duration: .6 }); }
   catch (e) { const c = map.getCenter(); Object.assign(nuevo, { lat: c.lat, lng: c.lng, aprox: true }); toast(e.message + '. Coloca el punto en el mapa.'); }
@@ -704,8 +778,10 @@ function formulario(it) {
       <label class="etiqueta">Ubicación</label>
       <p class="text-sm text-arena-300 mb-2" id="fLoc"></p>
       <div class="flex flex-wrap gap-2">
-        <button type="button" class="btn-sec" id="fGps">${svg('mirador', 'w-4 h-4')}Mi GPS</button>
-        <button type="button" class="btn-sec" id="fPick">Elegir en el mapa</button>
+        ${it.lat != null && !it.aprox ? `<button type="button" class="btn-sec" id="fCambiar">Cambiar ubicación</button>` : ''}
+        <button type="button" class="btn-sec" id="fGps" ${it.lat != null && !it.aprox ? 'hidden' : ''}>${svg('mirador', 'w-4 h-4')}Mi GPS</button>
+        <button type="button" class="btn-sec" id="fPick" ${it.lat != null && !it.aprox ? 'hidden' : ''}>Tocar en el mapa</button>
+        <button type="button" class="btn-sec" id="fBusca" ${it.lat != null && !it.aprox ? 'hidden' : ''}><svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg>Buscar el lugar</button>
         <button type="button" class="btn-sec" id="fTraz">${svg('ruta', 'w-4 h-4')}${it.trazado && it.trazado.length > 1 ? 'Seguir dibujando' : 'Dibujar trazado'}</button>
         ${it.trazado && it.trazado.length > 1 ? `<button type="button" class="btn-sec" id="fAjus">${svg('carretera', 'w-4 h-4')}Ajustar a la carretera</button>` : ''}
       </div>
@@ -724,8 +800,10 @@ function formulario(it) {
   $('#fAsf').onclick = e => { const b = e.target.closest('[data-f]'); if (!b) return; draft.asfalto = draft.asfalto === b.dataset.f ? null : b.dataset.f; $('#fAsf').querySelectorAll('[data-f]').forEach(x => x.setAttribute('aria-pressed', x.dataset.f === draft.asfalto)); };
   $('#fEst').onclick = e => { const b = e.target.closest('[data-e]'); if (!b) return; draft.estado = b.dataset.e; $('#fEst').querySelectorAll('[data-e]').forEach(x => x.setAttribute('aria-pressed', x === b)); };
   $('#fCat').onclick = e => { const b = e.target.closest('[data-k]'); if (!b) return; draft.categoria = b.dataset.k; $('#fCat').querySelectorAll('[data-k]').forEach(x => x.setAttribute('aria-pressed', x === b)); };
-  $('#fGps').onclick = async () => { try { const p = await gps(); Object.assign(draft, { lat: p.lat, lng: p.lng, acc: p.acc, aprox: false }); pintarLoc(); map.flyTo([p.lat, p.lng]); } catch (e) { toast(e.message); } };
+  $('#fGps').onclick = async () => { try { const p = await gps(); Object.assign(draft, { lat: p.lat, lng: p.lng, acc: p.acc, aprox: false, tocado: false, buscado: null }); pintarLoc(); map.flyTo([p.lat, p.lng]); } catch (e) { toast(e.message); } };
   $('#fPick').onclick = () => { leerForm(); empezarPick('punto'); };
+  if ($('#fCambiar')) $('#fCambiar').onclick = e => { e.currentTarget.remove(); $('#fGps').hidden = $('#fPick').hidden = $('#fBusca').hidden = false; };
+  $('#fBusca').onclick = () => { leerForm(); sheet.hidden = true; velo.hidden = true; buscaModo = 'form'; abrirBusca(); buscaIn.placeholder = 'Busca el sitio que quieres marcar…'; };
   $('#fTraz').onclick = () => { leerForm(); empezarPick('trazado'); };
   const fa = $('#fAjus');
   if (fa) fa.onclick = async () => {
@@ -759,7 +837,7 @@ function leerForm() {
 function pintarLoc() {
   const l = $('#fLoc'); if (!l) return;
   l.textContent = draft.lat == null ? 'Sin ubicación todavía.' :
-    `${draft.lat.toFixed(5)}, ${draft.lng.toFixed(5)}` + (draft.aprox ? ' (aproximada: centro del mapa, ajústala)' : draft.acc ? ` (precisión ±${Math.round(draft.acc)} m)` : '') +
+    (draft.tocado ? 'En el punto que has tocado del mapa: ' : draft.buscado ? `En «${draft.buscado}»: ` : '') + `${draft.lat.toFixed(5)}, ${draft.lng.toFixed(5)}` + (draft.aprox ? ' (aproximada: centro del mapa, ajústala)' : draft.acc ? ` (precisión ±${Math.round(draft.acc)} m)` : '') +
     (draft.trazado && draft.trazado.length > 1 ? ` · trazado de ${draft.trazado.length} puntos` : '');
 }
 function pintarFotos() {
@@ -812,6 +890,7 @@ $('#hintBtns').addEventListener('click', e => {
   colaTraza = colaTraza.then(() => {
     if (a === 'undo') { if (draft._tramos.length) draft._tramos.pop(); else draft._ini = null; }
     else if (a === 'clear') { draft._tramos = []; draft._ini = null; }
+    else if (pick === 'punto' && draft && draft.lat == null) { pick = null; $('#hint').hidden = true; $('#bAdd').hidden = false; draft = null; return; }
     else return terminarPick();
     unirTramos(); dibujarDraft();
   });
@@ -876,8 +955,9 @@ function cerrarPunto() {
   if (!puntoBox.hidden) { puntoBox.hidden = true; $('#bAdd').hidden = !!pick; }
   puntoLL = null;
 }
-function abrirPunto(ll) {
-  puntoLL = ll;
+let puntoInfo = null;
+function abrirPunto(ll, info) {
+  puntoLL = ll; puntoInfo = info || null;
   if (puntoMarca) puntoMarca.remove();
   puntoMarca = L.marker(ll, { interactive: false, keyboard: false, icon: L.divIcon({ className: 'punto-marca', iconSize: [34, 44], iconAnchor: [17, 42],
     html: '<div><svg viewBox="0 0 34 44"><path d="M17 43C17 43 3 26.5 3 16a14 14 0 0 1 28 0c0 10.5-14 27-14 27z" fill="#c2532a" stroke="#f3e3c3" stroke-width="2.2"/><circle cx="17" cy="16" r="5.5" fill="#f3e3c3"/></svg></div>' }) }).addTo(map);
@@ -887,12 +967,13 @@ function abrirPunto(ll) {
   $('#puntoIr').href = `https://www.google.com/maps/dir/?api=1&destination=${ll.lat.toFixed(6)},${ll.lng.toFixed(6)}`;
   const cerca = items.find(i => i.lat != null && distKm(i, ll) < 0.05);
   if (cerca) $('#puntoTit').textContent = 'Cerca de: ' + cerca.nombre;
+  if (info) { $('#puntoTit').textContent = info.nombre; $('#puntoLugar').textContent = info.lugar || ''; }
   if (puntoBox.hidden) { puntoBox.hidden = false; puntoBox.classList.remove('animate-subir'); void puntoBox.offsetWidth; puntoBox.classList.add('animate-subir'); }
   $('#bAdd').hidden = true;
   // Nombre del lugar (si hay cobertura)
   const n = ++puntoGeo;
   fetch(`https://photon.komoot.io/reverse?lat=${ll.lat.toFixed(5)}&lon=${ll.lng.toFixed(5)}&limit=1&lang=default`).then(r => r.json()).then(j => {
-    const p = j.features?.[0]?.properties; if (!p || n !== puntoGeo || cerca) return;
+    const p = j.features?.[0]?.properties; if (!p || n !== puntoGeo || cerca || puntoInfo) return;
     const t = p.name || p.street || p.city || p.town || p.village; const lugar = [p.city || p.town || p.village || p.county, p.state].filter(x => x && x !== t).join(', ');
     if (t) { $('#puntoTit').textContent = t; $('#puntoLugar').textContent = lugar; }
   }).catch(() => {});
@@ -907,7 +988,7 @@ const roEmpuje = new ResizeObserver(empujar); roEmpuje.observe(puntoBox); roEmpu
 $('#puntoMarcar').onclick = () => {
   if (!puntoLL) return;
   const t = $('#puntoTit').textContent, sug = t !== 'Punto del mapa' && !t.startsWith('Cerca de: ') ? t : '';
-  const nuevo = { id: uid(), nombre: sug, categoria: 'carretera', estado: 'porvisitar', descripcion: '', fotos: [], trazado: null, autor: store.get('autor', ''), lat: puntoLL.lat, lng: puntoLL.lng, aprox: false };
+  const nuevo = { id: uid(), nombre: sug, categoria: puntoInfo?.cat && puntoInfo.cat !== 'otro' ? puntoInfo.cat : 'carretera', estado: 'porvisitar', descripcion: '', fotos: [], trazado: null, autor: store.get('autor', ''), lat: puntoLL.lat, lng: puntoLL.lng, aprox: false, tocado: !puntoInfo, buscado: puntoInfo?.nombre || null };
   cerrarPunto(); formulario(nuevo);
 };
 $('#puntoCopiar').onclick = async () => {
@@ -930,7 +1011,7 @@ map.on('click', e => {
     return;
   }
   const { lat, lng } = e.latlng;
-  if (pick === 'punto') { Object.assign(draft, { lat, lng, aprox: false, acc: null }); terminarPick(); }
+  if (pick === 'punto') { Object.assign(draft, { lat, lng, aprox: false, acc: null, tocado: false, buscado: null }); terminarPick(); }
   else {
     const p = [+lat.toFixed(6), +lng.toFixed(6)];
     colaTraza = colaTraza.then(async () => {
