@@ -1,5 +1,5 @@
 /* Tito Sitio: guarda la web y los trozos de mapa ya vistos para poder abrirla sin cobertura. */
-const VERSION = 'tito-v12';
+const VERSION = 'tito-v13';
 const BASE = ['./', 'index.html', 'app.js', 'styles.css', 'config.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png',
   'vendor/leaflet/leaflet.js', 'vendor/leaflet/leaflet.css', 'vendor/maplibre/maplibre-gl.js', 'vendor/maplibre/maplibre-gl.css',
   'vendor/maplibre/leaflet-maplibre-gl.js', 'vendor/supabase/supabase.js'];

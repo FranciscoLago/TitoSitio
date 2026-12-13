@@ -648,7 +648,7 @@ function verSitio(id) {
     <form id="fCom" class="flex gap-2 mt-3"><input class="campo" id="cTexto" maxlength="600" placeholder="Ej.: El domingo estaba cortada por obras" required><button class="btn-main shrink-0" type="submit">Enviar</button></form>`);
   sheet.querySelector('[data-a=gpx]').onclick = () => exportarSitio(it);
   sheet.querySelector('[data-a=plan]').onclick = e => { plan = plan.includes(it.id) ? plan.filter(x => x !== it.id) : [...plan, it.id]; store.set('plan', plan);
-    e.currentTarget.textContent = plan.includes(it.id) ? 'Quitar de la salida' : 'Añadir a la salida'; toast(plan.includes(it.id) ? `Añadido a la salida (${plan.length} paradas)` : 'Quitado de la salida'); };
+    e.currentTarget.textContent = plan.includes(it.id) ? 'Quitar de la salida' : 'Añadir a la salida'; toast(plan.includes(it.id) ? `Añadido a la salida (${plan.length} ${plan.length === 1 ? 'parada' : 'paradas'})` : 'Quitado de la salida'); };
   $('#fCom').onsubmit = e => { e.preventDefault(); const t = $('#cTexto').value.trim(); if (t) comentar(it, t); };
   const visto = sheet.querySelector('[data-a=visto]');
   if (visto) visto.onclick = () => guardar({ ...it, estado: 'visitado', visitado: new Date().toISOString() }, 'Marcado como visitado').then(ok => ok && verSitio(it.id));
@@ -832,21 +832,25 @@ async function osrm(url) {
 }
 async function tramoCarretera(a, b) {
   const j = await osrm(`/route/v1/driving/${a[1]},${a[0]};${b[1]},${b[0]}?overview=full&geometries=geojson`);
-  const g = j.routes[0].geometry.coordinates.map(r6);
-  return [a, ...g, b];
+  return simplificar([a, ...j.routes[0].geometry.coordinates.map(r6), b], .00002);
 }
-// Ajusta un trazado grabado o importado a las carreteras (OSRM match, de 100 en 100 puntos).
+// Ajusta un trazado grabado o importado a las carreteras: toma puntos de paso cada ~250 m y pide a OSRM
+// la ruta que pasa por ellos (de 90 en 90; el servidor gratuito solo deja «match» de 10 puntos).
 async function ajustarACarretera(pts, aviso) {
-  let base = simplificar(pts, .00008);
+  const base = simplificar(pts, .0002);
   if (base.length < 2) return pts;
-  const out = [], N = 100, trozos = Math.ceil((base.length - 1) / (N - 1));
-  for (let i = 0, n = 0; i < base.length - 1; i += N - 1, n++) {
-    const c = base.slice(i, i + N); if (c.length < 2) break;
+  const paso = [base[0]];
+  for (let i = 1; i < base.length - 1; i++) { const u = paso[paso.length - 1]; if (distKm({ lat: u[0], lng: u[1] }, { lat: base[i][0], lng: base[i][1] }) > .25) paso.push(base[i]); }
+  paso.push(base[base.length - 1]);
+  const out = [], N = 90, trozos = Math.max(1, Math.ceil((paso.length - 1) / (N - 1)));
+  for (let i = 0, n = 0; i < paso.length - 1; i += N - 1, n++) {
+    const c = paso.slice(i, i + N);
     aviso && aviso(n + 1, trozos);
-    const j = await osrm(`/match/v1/driving/${c.map(p => p[1].toFixed(6) + ',' + p[0].toFixed(6)).join(';')}?overview=full&geometries=geojson&tidy=true&gaps=ignore&radiuses=${c.map(() => 35).join(';')}`);
-    for (const m of j.matchings) for (const p of m.geometry.coordinates.map(r6)) { const u = out[out.length - 1]; if (!u || u[0] !== p[0] || u[1] !== p[1]) out.push(p); }
+    const j = await osrm(`/route/v1/driving/${c.map(p => p[1].toFixed(6) + ',' + p[0].toFixed(6)).join(';')}?overview=full&geometries=geojson&continue_straight=true`);
+    for (const p of j.routes[0].geometry.coordinates.map(r6)) { const u = out[out.length - 1]; if (!u || u[0] !== p[0] || u[1] !== p[1]) out.push(p); }
   }
-  if (out.length < 2 || kmTraza(out) < kmTraza(base) * .6) throw new Error('el ajuste no cuadra');
+  const k0 = kmTraza(pts), k1 = kmTraza(out);
+  if (out.length < 2 || k1 > k0 * 1.4 + 1) throw new Error('el ajuste da muchas vueltas, mejor dejarla como está');
   return simplificar(out, .00002);
 }
 function terminarPick() {
