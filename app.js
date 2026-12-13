@@ -1099,14 +1099,23 @@ async function cargar() {
   catch (e) { toast('No se pudieron cargar los sitios: ' + e.message); }
 }
 
+const T0 = performance.now();
+function quitarIntro() {
+  const el = $('#intro'); if (!el || el.dataset.saliendo) return;
+  el.dataset.saliendo = 1;
+  setTimeout(() => { el.classList.add('fuera'); setTimeout(() => el.remove(), 600); try { sessionStorage.setItem('introVista', '1'); } catch {} },
+    Math.max(0, 1750 - (performance.now() - T0)));
+}
+setTimeout(quitarIntro, 4500);
 (async () => {
   pintarChips();
   if (SHARED) {
-    try { const ses = await Remote.init(); if (!ses) return pantallaLogin(); }
+    try { const ses = await Remote.init(); if (!ses) { quitarIntro(); return pantallaLogin(); } }
     catch { toast('No hay conexión con la nube'); return; }
   }
   if (SHARED) await Nube.contar().catch(() => {});
   await cargar();
+  quitarIntro();
   if (rec) { empezarRec(true); toast('Seguimos grabando la ruta'); }
   else if (!store.get('guiaVista', false)) guia();
   if (SHARED) document.addEventListener('visibilitychange', () => { if (!document.hidden && !draft && sheet.hidden) cargar(); });

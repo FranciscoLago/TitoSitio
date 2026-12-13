@@ -3,10 +3,12 @@
 @tailwind utilities;
 
 @layer base {
-  :root { --top: env(safe-area-inset-top, 0px); --bot: env(safe-area-inset-bottom, 0px); color-scheme: dark; }
+  :root { --top: max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px)); --bot: max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px)); color-scheme: dark; }
   html, body { height: 100%; }
   [hidden] { display: none !important; }
-  body { @apply bg-cuero-950 text-arena-50 font-sans antialiased overflow-hidden; -webkit-tap-highlight-color: transparent; }
+  body { @apply bg-cuero-950 text-arena-50 font-sans antialiased overflow-hidden; -webkit-tap-highlight-color: transparent; overscroll-behavior: none;
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  input, textarea, .desc, [contenteditable] { -webkit-user-select: text; user-select: text; }
   :focus-visible { @apply outline outline-2 outline-offset-2 outline-oro-400; }
 }
 
@@ -76,3 +78,20 @@
 .galeria img { scroll-snap-align: center; }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* Entrada animada: el pin cae, la estrella gira, se dibuja la carretera y aparece el nombre */
+#intro { position: fixed; inset: 0; z-index: 2000; display: grid; place-items: center; background: radial-gradient(circle at 50% 42%, #271e18 0%, #120e0b 70%); transition: opacity .55s ease, transform .55s ease; }
+#intro.fuera { opacity: 0; transform: scale(1.06); pointer-events: none; }
+#intro .caja { display: flex; flex-direction: column; align-items: center; transform: translateY(-4vh); }
+#intro .pin-i { width: 132px; height: 132px; animation: introCae .6s cubic-bezier(.3,1.5,.5,1) both; filter: drop-shadow(0 10px 18px rgba(0,0,0,.6)); }
+#intro .pin-i .est { transform-origin: 54px 47px; animation: introEst .55s .35s cubic-bezier(.3,1.5,.5,1) both; }
+#intro .carretera { width: 220px; height: 36px; margin-top: 6px; }
+#intro .carretera path { stroke-dasharray: 260; stroke-dashoffset: 260; animation: introRuta .9s .45s ease-out forwards; }
+#intro .tit { font: 400 40px/1 Rye, serif; color: #f3e6c8; letter-spacing: .02em; margin-top: 10px; opacity: 0; animation: introTxt .6s .75s ease-out forwards; text-shadow: 0 3px 0 #000; }
+#intro .sub { font: 600 13px/1 "Barlow Condensed", sans-serif; letter-spacing: .28em; text-transform: uppercase; color: #a88b5c; margin-top: 12px; opacity: 0; animation: introTxt .6s .95s ease-out forwards; }
+@keyframes introCae { 0% { transform: translateY(-70px); opacity: 0; } 100% { transform: none; opacity: 1; } }
+@keyframes introEst { 0% { transform: scale(0) rotate(-120deg); } 100% { transform: none; } }
+@keyframes introRuta { to { stroke-dashoffset: 0; } }
+@keyframes introTxt { 0% { opacity: 0; transform: translateY(10px); } 100% { opacity: 1; transform: none; } }
+.leaflet-control-attribution { opacity: .55; }
+.leaflet-control-attribution:hover, .leaflet-control-attribution:focus-within { opacity: 1; }

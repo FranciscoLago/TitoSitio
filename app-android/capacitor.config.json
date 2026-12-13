@@ -12,5 +12,12 @@
   "android": {
     "backgroundColor": "#120e0b",
     "useLegacyBridge": true
+  },
+  "plugins": {
+    "SystemBars": {
+      "style": "DARK",
+      "insetsHandling": "css",
+      "initialViewportFitValueHint": "cover"
+    }
   }
 }
