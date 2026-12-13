@@ -17,7 +17,7 @@
 <link rel="stylesheet" href="vendor/maplibre/maplibre-gl.css">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rye&family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700&display=swap">
-<link rel="stylesheet" href="styles.css?v=13">
+<link rel="stylesheet" href="styles.css?v=14">
 </head>
 <body>
 <div id="intro" aria-hidden="true">
@@ -47,7 +47,7 @@
     <svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></svg>
   </button>
   <button id="bMenu" class="btn-sec !min-h-[44px] !px-3" aria-label="Ajustes">
-    <svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/></svg>
+    <svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
   </button>
 </header>
 
@@ -70,13 +70,13 @@
 <nav id="chips" class="fixed z-[450] left-0 right-0 top-[calc(var(--top)+74px)] flex gap-2 px-3 py-2 overflow-x-auto sinbarra" aria-label="Filtros"></nav>
 
 <!-- Botones flotantes -->
-<div class="fixed z-[460] right-3 bottom-[calc(var(--bot)+186px)] flex flex-col items-center gap-1">
+<div class="flotante fixed z-[460] right-3 bottom-[calc(var(--bot)+186px)] flex flex-col items-center gap-1">
   <button id="bRec" aria-pressed="false" class="redondo aria-pressed:!bg-oxido-500 aria-pressed:animate-onda" aria-label="Grabar ruta">
  <svg viewBox="0 0 24 24" class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4" fill="currentColor" class="text-oxido-400 [[aria-pressed=true]_&]:text-white"/></svg>
 </button>
   <span class="font-tit text-[11px] uppercase tracking-wider text-arena-100 bg-cuero-950/80 rounded px-1.5 py-0.5 pointer-events-none">Grabar</span>
 </div>
-<div class="fixed z-[460] right-3 bottom-[calc(var(--bot)+104px)] flex flex-col items-center gap-1">
+<div class="flotante fixed z-[460] right-3 bottom-[calc(var(--bot)+104px)] flex flex-col items-center gap-1">
   <button id="bLocate" aria-pressed="false" class="aria-pressed:!bg-oro-500 aria-pressed:!text-cuero-950 redondo " aria-label="Centrar en mi posición">
  <svg viewBox="0 0 24 24" class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M3 11l18-8-8 18-2-8z" class="fill-transparent [[aria-pressed=true]_&]:fill-current"/></svg>
 </button>
@@ -86,10 +86,28 @@
   <svg viewBox="0 0 24 24" class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Marcar sitio aquí
 </button>
 
+<!-- Punto tocado en el mapa -->
+<section id="punto" hidden aria-live="polite" aria-label="Punto del mapa"
+  class="fixed z-[480] inset-x-0 bottom-0 mx-auto max-w-2xl rounded-t-3xl bg-cuero-900/[.97] border-t border-arena-300/20 px-5 pb-[calc(var(--bot)+18px)] shadow-[0_-20px_50px_-10px_rgba(0,0,0,.8)] animate-subir touch-pan-x">
+  <div id="puntoAsa" class="py-2.5 -mx-5 cursor-grab"><div class="w-12 h-1.5 rounded-full bg-arena-300/30 mx-auto"></div></div>
+  <div class="flex items-start gap-3">
+    <div class="flex-1 min-w-0">
+      <h2 id="puntoTit" class="font-tit font-bold text-[24px] leading-tight text-arena-50 truncate">Punto del mapa</h2>
+      <p id="puntoLugar" class="text-sm text-arena-300 mt-0.5 truncate"></p><p id="puntoSub" class="text-xs text-arena-400 mt-0.5 truncate"></p>
+    </div>
+    <button id="puntoX" class="redondo !w-11 !h-11 shrink-0" aria-label="Cerrar"><svg viewBox="0 0 24 24" class="w-5 h-5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+  </div>
+  <div class="grid grid-cols-2 gap-2 mt-3">
+    <button id="puntoMarcar" class="btn-main col-span-2"><svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Marcar sitio aquí</button>
+    <a id="puntoIr" class="btn-sec" target="_blank" rel="noopener">Cómo llegar</a>
+    <button id="puntoCopiar" class="btn-sec">Copiar coordenadas</button>
+  </div>
+</section>
+
 <!-- Aviso al tocar el mapa -->
 <div id="hint" hidden class="fixed z-[470] left-3 right-3 bottom-[calc(var(--bot)+16px)] vidrio rounded-2xl p-3 flex flex-wrap items-center gap-2 animate-aparecer">
   <p id="hintTxt" class="flex-1 basis-52 font-semibold"></p>
-  <div id="hintBtns" class="flex gap-2"></div>
+  <div id="hintBtns" class="flex gap-1.5 w-full sm:w-auto [&>*]:flex-1 [&>*]:!px-2 [&>*]:text-[15px]"></div>
 </div>
 
 <div id="velo" hidden class="fixed inset-0 z-[550] bg-black/50 backdrop-blur-[2px] animate-aparecer"></div>
@@ -101,8 +119,8 @@
 <script src="vendor/maplibre/maplibre-gl.js"></script>
 <script src="vendor/maplibre/leaflet-maplibre-gl.js"></script>
 <script src="vendor/supabase/supabase.js"></script>
-<script src="config.js?v=13"></script>
-<script src="app.js?v=13"></script>
+<script src="config.js?v=14"></script>
+<script src="app.js?v=14"></script>
 <script>if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));</script>
 </body>
 </html>

@@ -312,8 +312,8 @@ function pintar() {
     m.on('click', () => verSitio(it.id));
     markers[it.id] = m;
     if (it.trazado && it.trazado.length > 1) {
-      L.polyline(it.trazado, { color: '#120e0b', weight: 9, opacity: .55 }).addTo(lineas);
-      L.polyline(it.trazado, { color: ESTADOS[it.estado].c, weight: 5, dashArray: '12 8' }).on('click', () => verSitio(it.id)).addTo(lineas);
+      L.polyline(it.trazado, { color: '#120e0b', weight: 9, opacity: .55, interactive: false }).addTo(lineas);
+      L.polyline(it.trazado, { color: ESTADOS[it.estado].c, weight: 5, dashArray: '12 8', bubblingMouseEvents: false }).on('click', () => verSitio(it.id)).addTo(lineas);
     }
   }
   recienId = null;
@@ -486,13 +486,16 @@ $('#bRec').onclick = () => {
       <button class="btn-main" data-r="fin">Terminar y guardar</button>
       <button class="btn-sec" data-a="cerrar">Seguir grabando</button>
       <button class="btn-peligro" data-r="tirar">Descartar ruta</button></div>`);
-  sheet.querySelector('[data-r=fin]').onclick = () => {
+  sheet.querySelector('[data-r=fin]').onclick = async () => {
     const r = pararRec();
     if (r.puntos.length < 2) { cerrar(); return toast('La ruta es demasiado corta para guardarla'); }
-    const tr = simplificar(r.puntos.map(p => [p[0], p[1]]), .00008);
+    let tr = simplificar(r.puntos.map(p => [p[0], p[1]]), .00008);
+    const bf = sheet.querySelector('[data-r=fin]'); bf.disabled = true; bf.textContent = 'Ajustando a la carretera…';
+    try { tr = await ajustarACarretera(r.puntos.map(p => [p[0], p[1]]), (n, t) => t > 1 && toast(`Ajustando a la carretera… ${n}/${t}`)); }
+    catch { toast('No se pudo ajustar a la carretera (¿sin cobertura?). Se guarda tal cual; podrás ajustarla luego al editar.'); }
     const ini = new Date(r.inicio);
     formulario({ id: uid(), nombre: 'Ruta del ' + ini.toLocaleDateString('es-ES', { day: 'numeric', month: 'long' }), categoria: 'ruta', estado: 'visitado',
-      descripcion: `${fmtKm(r.km)} km en ${fmtT(r.puntos[r.puntos.length - 1][2] - r.inicio)} h.`, fotos: [], trazado: tr,
+      descripcion: `${fmtKm(r.km)} km en ${(ms => ms < 3600000 ? Math.max(1, Math.round(ms / 60000)) + ' min' : fmtT(ms) + ' h')(r.puntos[r.puntos.length - 1][2] - r.inicio)}.`, fotos: [], trazado: tr,
       autor: store.get('autor', ''), lat: tr[0][0], lng: tr[0][1], creado: ini.toISOString(), visitado: ini.toISOString() });
     map.fitBounds(L.latLngBounds(tr), { padding: [40, 40] });
   };
@@ -588,7 +591,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && !buscaBox.
 /* ---------- Hoja inferior ---------- */
 const sheet = $('#sheet'), velo = $('#velo');
 function abrir(html) {
-  sheet.onclick = null;
+  sheet.onclick = null; cerrarPunto();
   sheet.innerHTML = '<div class="w-12 h-1.5 rounded-full bg-arena-300/30 mx-auto mt-2.5 mb-1"></div>' + html;
   sheet.hidden = false; velo.hidden = false; sheet.scrollTop = 0;
   sheet.classList.remove('animate-subir'); void sheet.offsetWidth; sheet.classList.add('animate-subir');
@@ -604,6 +607,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && !sheet.hid
 let tt;
 function toast(msg) {
   const t = $('#toast'); t.textContent = msg; t.classList.remove('opacity-0', '-translate-y-2');
+  t.classList.toggle('!top-[calc(var(--top)+10px)]', !sheet.hidden);  // con la hoja abierta, arriba del todo para no tapar el título
   clearTimeout(tt); tt = setTimeout(() => t.classList.add('opacity-0', '-translate-y-2'), 3200);
 }
 const fecha = s => s ? new Date(s).toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
@@ -617,7 +621,9 @@ const distTxt = it => yo && it.lat != null ? (d => d < 1 ? Math.round(d * 1000) 
 /* ---------- Ficha de un sitio ---------- */
 function verSitio(id) {
   const it = items.find(i => i.id === id); if (!it) return;
-  if (it.lat != null) map.flyTo([it.lat, it.lng], Math.max(map.getZoom(), 12), { duration: .6 });
+  const esRuta = it.trazado && it.trazado.length > 1;
+  if (esRuta) map.flyToBounds(L.latLngBounds(it.trazado), { paddingTopLeft: [30, 140], paddingBottomRight: [30, innerHeight * .5], maxZoom: 15, duration: .6 });
+  else if (it.lat != null) map.flyTo([it.lat, it.lng], Math.max(map.getZoom(), 12), { duration: .6 });
   const e = ESTADOS[it.estado], d = distTxt(it);
   abrir(`${cab(esc(it.nombre))}
     <div class="flex flex-wrap items-center gap-2 animate-aparecer">
@@ -628,9 +634,9 @@ function verSitio(id) {
     <p class="text-sm text-arena-400 mt-3">${it.autor ? 'Marcado por <b class="text-arena-200">' + esc(it.autor) + '</b> · ' : ''}${fecha(it.creado)}${d ? ' · a ' + d + ' de ti' : ''}</p>
     ${it.fotos.length ? `<div class="galeria flex gap-3 overflow-x-auto -mx-5 px-5 mt-4">${it.fotos.map(f => `<img src="${esc(src(f))}" alt="Foto de ${esc(it.nombre)}" loading="lazy" class="shrink-0 w-[85%] max-w-md aspect-[4/3] object-cover rounded-2xl border border-arena-300/20">`).join('')}</div>` : ''}
     <p class="mt-4 text-[17px] leading-relaxed whitespace-pre-wrap break-words text-arena-100">${it.descripcion ? esc(it.descripcion) : '<span class="text-arena-400">Sin descripción.</span>'}</p>
-    ${it.trazado && it.trazado.length > 1 ? `<p class="text-sm text-arena-400 mt-2">Trazado dibujado con ${it.trazado.length} puntos.</p>` : ''}
+    ${esRuta ? `<p class="text-sm text-arena-300 mt-2">${svg('ruta', 'w-4 h-4 inline -mt-0.5 text-oro-400')} Recorrido de <b class="text-oro-400">${fmtKm(kmTraza(it.trazado))} km</b>.</p>` : ''}
     <div class="grid grid-cols-2 gap-2 mt-6">
-      ${it.lat != null ? `<a class="btn-main col-span-2" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${it.lat},${it.lng}">${svg('carretera')}Cómo llegar</a>` : ''}
+      ${it.lat != null ? `<a class="btn-main col-span-2" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${it.lat},${it.lng}">${svg('carretera')}${esRuta ? 'Cómo llegar al inicio' : 'Cómo llegar'}</a>` : ''}
       ${it.estado !== 'visitado' ? `<button class="btn-sec col-span-2" data-a="visto">${svg('visitado')}Ya he estado aquí</button>` : ''}
       <button class="btn-sec" data-a="gpx">Enviar GPX</button>
       <button class="btn-sec" data-a="plan">${plan.includes(it.id) ? 'Quitar de la salida' : 'Añadir a la salida'}</button>
@@ -700,7 +706,8 @@ function formulario(it) {
       <div class="flex flex-wrap gap-2">
         <button type="button" class="btn-sec" id="fGps">${svg('mirador', 'w-4 h-4')}Mi GPS</button>
         <button type="button" class="btn-sec" id="fPick">Elegir en el mapa</button>
-        <button type="button" class="btn-sec" id="fTraz">${svg('ruta', 'w-4 h-4')}Dibujar trazado</button>
+        <button type="button" class="btn-sec" id="fTraz">${svg('ruta', 'w-4 h-4')}${it.trazado && it.trazado.length > 1 ? 'Seguir dibujando' : 'Dibujar trazado'}</button>
+        ${it.trazado && it.trazado.length > 1 ? `<button type="button" class="btn-sec" id="fAjus">${svg('carretera', 'w-4 h-4')}Ajustar a la carretera</button>` : ''}
       </div>
       <label class="etiqueta" for="fDesc">Descripción</label>
       <textarea class="campo min-h-[120px] resize-y" id="fDesc" maxlength="4000" placeholder="Qué tiene de bueno, cómo está el asfalto, dónde parar a comer…">${esc(it.descripcion)}</textarea>
@@ -720,6 +727,14 @@ function formulario(it) {
   $('#fGps').onclick = async () => { try { const p = await gps(); Object.assign(draft, { lat: p.lat, lng: p.lng, acc: p.acc, aprox: false }); pintarLoc(); map.flyTo([p.lat, p.lng]); } catch (e) { toast(e.message); } };
   $('#fPick').onclick = () => { leerForm(); empezarPick('punto'); };
   $('#fTraz').onclick = () => { leerForm(); empezarPick('trazado'); };
+  const fa = $('#fAjus');
+  if (fa) fa.onclick = async () => {
+    fa.disabled = true; fa.textContent = 'Ajustando…';
+    try { draft.trazado = await ajustarACarretera(draft.trazado, (n, t) => t > 1 && (fa.textContent = `Ajustando… ${n}/${t}`)); draft._tramos = null; pintarLoc();
+      if (draftLine) draftLine.remove(); draftLine = L.polyline(draft.trazado, { color: '#e2683c', weight: 5, dashArray: '12 8' }).addTo(map); setTimeout(() => { draftLine && draftLine.remove(); draftLine = null; }, 6000);
+      fa.textContent = 'Ajustada ✓'; toast(`Ruta ajustada: ${fmtKm(kmTraza(draft.trazado))} km por carretera. Guarda para conservarla.`); }
+    catch (e) { fa.disabled = false; fa.textContent = 'Ajustar a la carretera'; toast('No se pudo ajustar: ' + e.message); }
+  };
   $('#fSitio').onsubmit = async e => {
     e.preventDefault(); leerForm();
     if (!draft.nombre.trim()) return toast('Ponle un nombre');
@@ -779,22 +794,61 @@ function reducir(file, max = 1280) {
 
 /* ---------- Tocar el mapa: colocar punto o dibujar trazado ---------- */
 function empezarPick(modo) {
-  pick = modo; sheet.hidden = true; velo.hidden = true; $('#bAdd').hidden = true; $('#hint').hidden = false;
+  cerrarPunto(); pick = modo; sheet.hidden = true; velo.hidden = true; $('#bAdd').hidden = true; $('#hint').hidden = false;
   if (modo === 'punto') {
     $('#hintTxt').textContent = 'Toca el mapa donde está el sitio.';
     $('#hintBtns').innerHTML = '<button class="btn-sec" data-h="ok">Cancelar</button>';
   } else {
     if (!draft.trazado) draft.trazado = [];
-    $('#hintBtns').innerHTML = '<button class="btn-sec !px-3" data-h="undo">Deshacer</button><button class="btn-sec !px-3" data-h="clear">Borrar</button><button class="btn-main" data-h="ok">Hecho</button>';
+    if (!draft._tramos) { draft._tramos = draft.trazado.length > 1 ? [draft.trazado.slice()] : []; draft._ini = draft.trazado.length ? draft.trazado[0] : null; }
+    $('#hintBtns').innerHTML = `<button class="btn-sec !px-3" data-h="carretera" aria-pressed="${porCarretera}">${porCarretera ? 'Por carretera' : 'Línea recta'}</button><button class="btn-sec !px-3" data-h="undo">Deshacer</button><button class="btn-sec !px-3" data-h="clear">Borrar</button><button class="btn-main" data-h="ok">Hecho</button>`;
     dibujarDraft();
   }
 }
 $('#hintBtns').addEventListener('click', e => {
   const a = e.target.closest('[data-h]')?.dataset.h; if (!a) return;
-  if (a === 'undo') { draft.trazado.pop(); dibujarDraft(); }
-  else if (a === 'clear') { draft.trazado = []; dibujarDraft(); }
-  else terminarPick();
+  if (a === 'carretera') { porCarretera = !porCarretera; store.set('porCarretera', porCarretera); e.target.closest('[data-h]').textContent = porCarretera ? 'Por carretera' : 'Línea recta';
+    e.target.closest('[data-h]').setAttribute('aria-pressed', porCarretera); toast(porCarretera ? 'Los puntos se unen siguiendo la carretera' : 'Los puntos se unen en línea recta'); return; }
+  colaTraza = colaTraza.then(() => {
+    if (a === 'undo') { if (draft._tramos.length) draft._tramos.pop(); else draft._ini = null; }
+    else if (a === 'clear') { draft._tramos = []; draft._ini = null; }
+    else return terminarPick();
+    unirTramos(); dibujarDraft();
+  });
 });
+function unirTramos() {
+  const t = draft._ini ? [draft._ini] : [];
+  for (const tr of draft._tramos) for (const p of tr) { const u = t[t.length - 1]; if (!u || u[0] !== p[0] || u[1] !== p[1]) t.push(p); }
+  draft.trazado = t;
+}
+// Une dos puntos siguiendo la carretera (OSRM, servicio gratuito y sin cuenta). Si falla, línea recta.
+let porCarretera = store.get('porCarretera', true), colaTraza = Promise.resolve(), ultimaOsrm = 0;
+const r6 = c => [+c[1].toFixed(6), +c[0].toFixed(6)];
+async function osrm(url) {
+  const espera = 1100 - (Date.now() - ultimaOsrm); if (espera > 0) await new Promise(r => setTimeout(r, espera));
+  ultimaOsrm = Date.now();
+  const r = await fetch('https://router.project-osrm.org' + url, { signal: AbortSignal.timeout(12000) });
+  const j = await r.json(); if (j.code !== 'Ok') throw new Error(j.message || j.code); return j;
+}
+async function tramoCarretera(a, b) {
+  const j = await osrm(`/route/v1/driving/${a[1]},${a[0]};${b[1]},${b[0]}?overview=full&geometries=geojson`);
+  const g = j.routes[0].geometry.coordinates.map(r6);
+  return [a, ...g, b];
+}
+// Ajusta un trazado grabado o importado a las carreteras (OSRM match, de 100 en 100 puntos).
+async function ajustarACarretera(pts, aviso) {
+  let base = simplificar(pts, .00008);
+  if (base.length < 2) return pts;
+  const out = [], N = 100, trozos = Math.ceil((base.length - 1) / (N - 1));
+  for (let i = 0, n = 0; i < base.length - 1; i += N - 1, n++) {
+    const c = base.slice(i, i + N); if (c.length < 2) break;
+    aviso && aviso(n + 1, trozos);
+    const j = await osrm(`/match/v1/driving/${c.map(p => p[1].toFixed(6) + ',' + p[0].toFixed(6)).join(';')}?overview=full&geometries=geojson&tidy=true&gaps=ignore&radiuses=${c.map(() => 35).join(';')}`);
+    for (const m of j.matchings) for (const p of m.geometry.coordinates.map(r6)) { const u = out[out.length - 1]; if (!u || u[0] !== p[0] || u[1] !== p[1]) out.push(p); }
+  }
+  if (out.length < 2 || kmTraza(out) < kmTraza(base) * .6) throw new Error('el ajuste no cuadra');
+  return simplificar(out, .00002);
+}
 function terminarPick() {
   pick = null; $('#hint').hidden = true; $('#bAdd').hidden = false;
   if (draftLine) { draftLine.remove(); draftLine = null; }
@@ -803,16 +857,85 @@ function terminarPick() {
 function dibujarDraft() {
   if (draftLine) draftLine.remove();
   draftLine = L.polyline(draft.trazado, { color: '#e2683c', weight: 5, dashArray: '12 8' }).addTo(map);
-  $('#hintTxt').textContent = draft.trazado.length ? `Trazado: ${draft.trazado.length} puntos. Sigue tocando o pulsa Hecho.` : 'Toca el mapa siguiendo la carretera, punto a punto.';
+  $('#hintTxt').textContent = draft.trazado.length > 1 ? `Trazado: ${fmtKm(kmTraza(draft.trazado))} km. Toca donde sigue la ruta o pulsa Hecho.` : draft.trazado.length ? 'Ahora toca el siguiente punto de la ruta.' : 'Toca el mapa donde empieza la ruta.';
 }
+/* ---------- Tocar el mapa: cajón con el punto ---------- */
+let puntoMarca = null, puntoLL = null, puntoT = null, puntoGeo = 0;
+const puntoBox = $('#punto');
+function cerrarPunto() {
+  clearTimeout(puntoT);
+  if (puntoMarca) { puntoMarca.remove(); puntoMarca = null; }
+  if (!puntoBox.hidden) { puntoBox.hidden = true; $('#bAdd').hidden = !!pick; }
+  puntoLL = null;
+}
+function abrirPunto(ll) {
+  puntoLL = ll;
+  if (puntoMarca) puntoMarca.remove();
+  puntoMarca = L.marker(ll, { interactive: false, keyboard: false, icon: L.divIcon({ className: 'punto-marca', iconSize: [34, 44], iconAnchor: [17, 42],
+    html: '<div><svg viewBox="0 0 34 44"><path d="M17 43C17 43 3 26.5 3 16a14 14 0 0 1 28 0c0 10.5-14 27-14 27z" fill="#c2532a" stroke="#f3e3c3" stroke-width="2.2"/><circle cx="17" cy="16" r="5.5" fill="#f3e3c3"/></svg></div>' }) }).addTo(map);
+  const coord = `${ll.lat.toFixed(5)}, ${ll.lng.toFixed(5)}`, d = yo ? distKm(yo, ll) : null;
+  $('#puntoTit').textContent = 'Punto del mapa'; $('#puntoLugar').textContent = '';
+  $('#puntoSub').textContent = coord + (d != null ? ' · a ' + (d < 1 ? Math.round(d * 1000) + ' m' : d.toFixed(d < 10 ? 1 : 0).replace('.', ',') + ' km') + ' de ti' : '');
+  $('#puntoIr').href = `https://www.google.com/maps/dir/?api=1&destination=${ll.lat.toFixed(6)},${ll.lng.toFixed(6)}`;
+  const cerca = items.find(i => i.lat != null && distKm(i, ll) < 0.05);
+  if (cerca) $('#puntoTit').textContent = 'Cerca de: ' + cerca.nombre;
+  if (puntoBox.hidden) { puntoBox.hidden = false; puntoBox.classList.remove('animate-subir'); void puntoBox.offsetWidth; puntoBox.classList.add('animate-subir'); }
+  $('#bAdd').hidden = true;
+  // Nombre del lugar (si hay cobertura)
+  const n = ++puntoGeo;
+  fetch(`https://photon.komoot.io/reverse?lat=${ll.lat.toFixed(5)}&lon=${ll.lng.toFixed(5)}&limit=1&lang=default`).then(r => r.json()).then(j => {
+    const p = j.features?.[0]?.properties; if (!p || n !== puntoGeo || cerca) return;
+    const t = p.name || p.street || p.city || p.town || p.village; const lugar = [p.city || p.town || p.village || p.county, p.state].filter(x => x && x !== t).join(', ');
+    if (t) { $('#puntoTit').textContent = t; $('#puntoLugar').textContent = lugar; }
+  }).catch(() => {});
+}
+$('#puntoX').onclick = cerrarPunto;
+// Como en Google Maps: los botones flotantes suben para no quedar tapados por el cajón o el aviso.
+const empujar = () => {
+  const h = Math.max(...['#punto', '#hint'].map(q => { const el = $(q); return el.hidden ? 0 : el.getBoundingClientRect().height + (q === '#hint' ? 16 : 0); }));
+  document.documentElement.style.setProperty('--empuje', Math.max(0, h - 92) + 'px');
+};
+const roEmpuje = new ResizeObserver(empujar); roEmpuje.observe(puntoBox); roEmpuje.observe($('#hint'));
+$('#puntoMarcar').onclick = () => {
+  if (!puntoLL) return;
+  const t = $('#puntoTit').textContent, sug = t !== 'Punto del mapa' && !t.startsWith('Cerca de: ') ? t : '';
+  const nuevo = { id: uid(), nombre: sug, categoria: 'carretera', estado: 'porvisitar', descripcion: '', fotos: [], trazado: null, autor: store.get('autor', ''), lat: puntoLL.lat, lng: puntoLL.lng, aprox: false };
+  cerrarPunto(); formulario(nuevo);
+};
+$('#puntoCopiar').onclick = async () => {
+  if (!puntoLL) return; const c = `${puntoLL.lat.toFixed(6)}, ${puntoLL.lng.toFixed(6)}`;
+  try { await navigator.clipboard.writeText(c); toast('Coordenadas copiadas'); } catch { toast(c); }
+};
+// Deslizar hacia abajo para cerrar
+(() => { let y0 = null;
+  puntoBox.addEventListener('touchstart', e => { y0 = e.touches[0].clientY; }, { passive: true });
+  puntoBox.addEventListener('touchmove', e => { if (y0 == null) return; const dy = Math.max(0, e.touches[0].clientY - y0); puntoBox.style.transform = `translateY(${dy}px)`; }, { passive: true });
+  puntoBox.addEventListener('touchend', e => { const dy = e.changedTouches[0].clientY - (y0 ?? 0); puntoBox.style.transform = ''; y0 = null; if (dy > 70) cerrarPunto(); });
+})();
+map.on('dblclick zoomstart', e => { if (e.type === 'dblclick') clearTimeout(puntoT); });
 map.on('click', e => {
-  if (!pick) return;
+  if (!pick) {
+    if (!sheet.hidden || !buscaBox.hidden) return;
+    clearTimeout(puntoT);
+    if (!puntoBox.hidden) { cerrarPunto(); return; }  // como Google Maps: tocar fuera cierra
+    puntoT = setTimeout(() => abrirPunto(e.latlng), 260);  // esperar por si es doble toque (zoom)
+    return;
+  }
   const { lat, lng } = e.latlng;
   if (pick === 'punto') { Object.assign(draft, { lat, lng, aprox: false, acc: null }); terminarPick(); }
   else {
-    draft.trazado.push([+lat.toFixed(6), +lng.toFixed(6)]);
-    if (draft.trazado.length === 1 && draft.aprox) Object.assign(draft, { lat, lng, aprox: false });
-    dibujarDraft();
+    const p = [+lat.toFixed(6), +lng.toFixed(6)];
+    colaTraza = colaTraza.then(async () => {
+      if (pick !== 'trazado') return;
+      if (!draft._ini) { draft._ini = p; if (draft.aprox || draft.lat == null) Object.assign(draft, { lat, lng, aprox: false }); }
+      else {
+        const a = draft.trazado[draft.trazado.length - 1] || draft._ini; let tr = [a, p];
+        if (porCarretera) { $('#hintTxt').textContent = 'Buscando la carretera…';
+          try { tr = await tramoCarretera(a, p); } catch { toast('Sin conexión con el servicio de rutas: tramo en línea recta'); } }
+        draft._tramos.push(tr);
+      }
+      unirTramos(); dibujarDraft();
+    });
   }
 });
 
