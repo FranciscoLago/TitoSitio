@@ -587,7 +587,7 @@ async function buscarNegocios(q, c) {
   }
   return feats.map(f => {
     const p = f.properties, [lng, lat] = f.geometry.coordinates, d = distKm(c, { lat, lng }), cat = catDe(p.osm_key, p.osm_value, p.name);
-    return { nombre: p.name, lat, lng, caja: null, d, cat, icono: cat, negocio: true,
+    return { nombre: p.name, lat, lng, caja: null, d: donde ? distKm(centro, { lat, lng }) : d, cat, icono: cat, negocio: true,
       sub: [tipoLugar(p), p.street ? p.street + (p.housenumber ? ' ' + p.housenumber : '') : '', p.city || p.town || p.village || lugar,
         d < 1 ? Math.round(d * 1000) + ' m' : d.toFixed(d < 10 ? 1 : 0).replace('.', ',') + ' km'].filter(Boolean).join(' · ') };
   }).sort((a, b) => a.d - b.d).slice(0, 30);
