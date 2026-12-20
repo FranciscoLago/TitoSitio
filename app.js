@@ -526,7 +526,7 @@ function simplificar(pts, tol) {
 /* ---------- Buscador: tus sitios + pueblos, carreteras y lugares ---------- */
 const buscaBox = $('#busca'), buscaIn = $('#buscaIn'), buscaRes = $('#buscaRes');
 let buscaT = null, buscaN = 0, buscaMarca = null;
-function abrirBusca() { buscaBox.hidden = false; buscaIn.value = ''; buscaRes.innerHTML = ''; setTimeout(() => buscaIn.focus(), 50); }
+function abrirBusca() { capaRes.clearLayers(); buscaBox.hidden = false; buscaIn.value = ''; buscaRes.innerHTML = ''; setTimeout(() => buscaIn.focus(), 50); }
 let buscaModo = null;  // 'form': estamos eligiendo la ubicación de un sitio nuevo
 function cerrarBusca() { buscaBox.hidden = true; buscaIn.blur(); buscaIn.placeholder = 'Pueblo, restaurante, gasolinera, carretera… (ej.: venta, A-461)';
   if (buscaModo === 'form') { buscaModo = null; if (draft && draft.lat != null) formulario(draft); else draft = null; } }
@@ -550,38 +550,56 @@ const catDe = (k, v, nombre = '') => /^venta\b/i.test(nombre) ? 'comida' :
   k === 'tourism' ? (v === 'viewpoint' ? 'mirador' : /hotel|guest_house|hostel|camp_site|chalet|apartment/.test(v) ? 'dormir' : 'otro') :
   k === 'shop' ? (/motorcycle|car_repair/.test(v) ? 'taller' : 'otro') : k === 'historic' ? 'monumento' :
   k === 'natural' ? (/spring|water/.test(v) ? 'agua' : 'naturaleza') : k === 'waterway' ? 'agua' : k === 'place' ? 'pueblo' : k === 'highway' ? 'carretera' : 'otro';
-// Búsquedas por tipo de sitio («restaurante», «venta», «gasolinera en Aracena»…) van a Overpass, que busca negocios cerca.
+// Búsquedas por tipo de sitio («restaurante», «bar», «gasolinera en Aracena»…): Photon devuelve los más cercanos
+// de ese tipo alrededor de lo que estás mirando en el mapa (rápido; Overpass tardaba 40 s o fallaba).
 const TIPOS_BUSCA = [
-  [/^(restaurantes?|comer|comida|almorzar|cenar)$/, '["amenity"~"^(restaurant|fast_food)$"]'],
-  [/^ventas?$/, '["amenity"~"^(restaurant|bar|cafe|pub)$"]["name"~"^venta",i]'],
-  [/^(bar|bares|tapas|tapear|cervezas?)$/, '["amenity"~"^(bar|pub|restaurant)$"]'],
-  [/^(caf[eé]s?|cafeter[ií]as?|desayunos?|desayunar)$/, '["amenity"~"^(cafe|bar)$"]'],
-  [/^(gasolineras?|gasolina|combustible|repostar)$/, '["amenity"="fuel"]'],
-  [/^(hotel(es)?|hostal(es)?|dormir|alojamientos?|casas? rural(es)?|albergues?)$/, '["tourism"~"^(hotel|guest_house|hostel|chalet|motel)$"]'],
-  [/^(camping|campings)$/, '["tourism"="camp_site"]'],
-  [/^(miradore?s?|vistas)$/, '["tourism"="viewpoint"]'],
-  [/^(talleres?|mec[aá]nicos?|motos?|neum[aá]ticos?)$/, '["shop"~"^(motorcycle|car_repair|tyres)$"]'],
-  [/^(fuentes?|agua)$/, '["amenity"="drinking_water"]'],
-  [/^(castillos?|monumentos?)$/, '["historic"~"^(castle|monument|fort|ruins)$"]'],
-  [/^(farmacias?)$/, '["amenity"="pharmacy"]'],
-  [/^(supermercados?|tiendas?)$/, '["shop"~"^(supermarket|convenience)$"]']
+  [/^(restaurantes?|comer|comida|almorzar|cenar|sitios? para comer)$/, ['amenity:restaurant', 'amenity:fast_food']],
+  [/^ventas?$/, ['amenity:restaurant', 'amenity:bar', 'amenity:cafe', 'amenity:pub'], 'venta'],
+  [/^(bar|bares|tapas|tapear|cervezas?|pubs?)$/, ['amenity:bar', 'amenity:pub', 'amenity:restaurant']],
+  [/^(caf[eé]s?|cafeter[ií]as?|desayunos?|desayunar)$/, ['amenity:cafe', 'amenity:bar']],
+  [/^(gasolineras?|gasolina|combustible|repostar)$/, ['amenity:fuel']],
+  [/^(hotel(es)?|hostal(es)?|dormir|alojamientos?|casas? rural(es)?|albergues?)$/, ['tourism:hotel', 'tourism:guest_house', 'tourism:hostel', 'tourism:chalet', 'tourism:motel']],
+  [/^(camping|campings)$/, ['tourism:camp_site']],
+  [/^(miradore?s?|vistas)$/, ['tourism:viewpoint']],
+  [/^(talleres?|mec[aá]nicos?|motos?|neum[aá]ticos?)$/, ['shop:motorcycle', 'shop:car_repair', 'shop:tyres']],
+  [/^(fuentes?|agua)$/, ['amenity:drinking_water', 'natural:spring']],
+  [/^(castillos?|monumentos?)$/, ['historic:castle', 'historic:monument', 'historic:fort', 'historic:ruins']],
+  [/^(farmacias?)$/, ['amenity:pharmacy']],
+  [/^(supermercados?|tiendas?)$/, ['shop:supermarket', 'shop:convenience']]
 ];
+const PH = 'https://photon.komoot.io';
 async function buscarNegocios(q, c) {
   const [que, donde] = q.toLowerCase().split(/\s+(?:en|cerca de|por)\s+/);
   const t = TIPOS_BUSCA.find(([re]) => re.test(que.trim())); if (!t) return null;
   let centro = c, lugar = '';
-  if (donde) { const pl = (await buscarLugares(donde, c, true)).find(f => f.esPueblo) || (await buscarLugares(donde, c, true))[0]; if (pl) { centro = { lat: pl.lat, lng: pl.lng }; lugar = pl.nombre; } }
-  const radio = donde ? 6000 : 20000;
-  const consulta = `[out:json][timeout:20];nwr${t[1]}["name"](around:${radio},${centro.lat.toFixed(5)},${centro.lng.toFixed(5)});out center 60;`;
-  const r = await fetch('https://overpass-api.de/api/interpreter', { method: 'POST', body: 'data=' + encodeURIComponent(consulta), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
-  const j = await r.json();
-  return j.elements.map(e => {
-    const lat = e.lat ?? e.center?.lat, lng = e.lon ?? e.center?.lon, tg = e.tags || {};
-    const [k, v] = ['amenity', 'tourism', 'shop', 'historic'].map(k => [k, tg[k]]).find(x => x[1]) || ['', ''];
-    const d = distKm(c, { lat, lng });
-    return { nombre: tg.name, lat, lng, caja: null, d, cat: catDe(k, v, tg.name), icono: catDe(k, v, tg.name),
-      sub: [tipoLugar({ osm_key: k, osm_value: v }), tg['addr:city'] || lugar, d < 1 ? Math.round(d * 1000) + ' m' : d.toFixed(d < 10 ? 1 : 0).replace('.', ',') + ' km'].filter(Boolean).join(' · ') };
-  }).filter(f => f.lat != null).sort((a, b) => a.d - b.d).slice(0, 20);
+  if (donde) { const ls = await buscarLugares(donde, c, true); const pl = ls.find(f => f.esPueblo) || ls[0]; if (pl) { centro = { lat: pl.lat, lng: pl.lng }; lugar = pl.nombre; } }
+  const tags = t[1].map(x => '&osm_tag=' + x).join('');
+  let feats = [];
+  if (t[2]) {  // ventas: buscar por nombre y quedarse con las que empiezan por «Venta»
+    const r = await fetch(`${PH}/api/?q=${t[2]}&limit=40&lat=${centro.lat.toFixed(4)}&lon=${centro.lng.toFixed(4)}&location_bias_scale=0.05&zoom=12${tags}`);
+    feats = ((await r.json()).features || []).filter(f => /^venta\b/i.test(f.properties.name || ''));
+  } else {
+    for (const radio of donde ? [5, 15] : [2, 8, 25]) {   // primero lo de alrededor; si hay pocos, más lejos
+      const r = await fetch(`${PH}/reverse?lat=${centro.lat.toFixed(5)}&lon=${centro.lng.toFixed(5)}&limit=40&radius=${radio}${tags}`);
+      feats = ((await r.json()).features || []).filter(f => f.properties.name);
+      if (feats.length >= 12) break;
+    }
+  }
+  return feats.map(f => {
+    const p = f.properties, [lng, lat] = f.geometry.coordinates, d = distKm(c, { lat, lng }), cat = catDe(p.osm_key, p.osm_value, p.name);
+    return { nombre: p.name, lat, lng, caja: null, d, cat, icono: cat, negocio: true,
+      sub: [tipoLugar(p), p.street ? p.street + (p.housenumber ? ' ' + p.housenumber : '') : '', p.city || p.town || p.village || lugar,
+        d < 1 ? Math.round(d * 1000) + ' m' : d.toFixed(d < 10 ? 1 : 0).replace('.', ',') + ' km'].filter(Boolean).join(' · ') };
+  }).sort((a, b) => a.d - b.d).slice(0, 30);
+}
+// Resultados de negocios como pines en el mapa (como en Google Maps)
+const capaRes = L.layerGroup().addTo(map);
+function verResultadosEnMapa(fs) {
+  capaRes.clearLayers();
+  fs.forEach(f => L.marker([f.lat, f.lng], { title: f.nombre, icon: L.divIcon({ className: 'res-pin', iconSize: [30, 30], iconAnchor: [15, 15],
+    html: `<span>${svg(f.icono, 'w-4 h-4')}</span>` }) }).on('click', () => abrirPunto(L.latLng(f.lat, f.lng), { nombre: f.nombre, lugar: f.sub, cat: f.cat })).addTo(capaRes));
+  if (fs.length) map.flyToBounds(L.latLngBounds(fs.map(f => [f.lat, f.lng])), { paddingTopLeft: [30, 150], paddingBottomRight: [30, 60], maxZoom: 16, duration: .8 });
+  toast(`${fs.length} en el mapa. Toca uno para marcarlo.`);
 }
 buscaIn.addEventListener('input', () => {
   clearTimeout(buscaT);
@@ -593,11 +611,11 @@ buscaIn.addEventListener('input', () => {
   buscaRes.innerHTML = htmlPropios + (q.length > 1 ? '<p class="px-3 py-2 text-sm text-arena-400">Buscando en el mapa…</p>' : '');
   if (q.length < 2) return;
   buscaT = setTimeout(async () => {
-    const n = ++buscaN, c = yo || map.getCenter();
+    const n = ++buscaN, c = siguiendo && yo ? yo : map.getCenter();
     try {
       const fs = (await buscarNegocios(q, c).catch(() => null)) || await buscarLugares(q, c);
       if (n !== buscaN) return;
-      buscaRes.innerHTML = htmlPropios + (fs.length ? fs.map((f, i) => fila(`data-g="${i}"`,
+      buscaRes.innerHTML = htmlPropios + (fs.length && fs[0].negocio && buscaModo !== 'form' ? `<button class="btn-main w-full my-1" data-todos="1">Ver los ${fs.length} en el mapa</button>` : '') + (fs.length ? fs.map((f, i) => fila(`data-g="${i}"`,
         `<span class="w-9 h-9 shrink-0 grid place-items-center rounded-full bg-cuero-700 text-oro-400">${svg(f.icono, 'w-5 h-5')}</span>`, esc(f.nombre), esc(f.sub))).join('')
         : '<p class="px-3 py-2 text-sm text-arena-400">No aparece nada. Prueba con «restaurante», «venta», «gasolinera en Aracena» o el nombre del sitio.</p>');
       buscaRes._fs = fs;
@@ -628,6 +646,7 @@ async function buscarLugares(q, c, soloPueblos) {
 }
 buscaRes.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.todos) { const fs = buscaRes._fs; cerrarBusca(); siguiendo = false; pintarSeguir(); vigilar(); return verResultadosEnMapa(fs); }
   if (buscaModo === 'form' && draft) {
     const f = b.dataset.id ? items.find(i => i.id === b.dataset.id) : buscaRes._fs[+b.dataset.g];
     Object.assign(draft, { lat: f.lat, lng: f.lng, aprox: false, acc: null, tocado: false, buscado: f.nombre });
@@ -782,7 +801,6 @@ function formulario(it) {
         <button type="button" class="btn-sec" id="fGps" ${it.lat != null && !it.aprox ? 'hidden' : ''}>${svg('mirador', 'w-4 h-4')}Mi GPS</button>
         <button type="button" class="btn-sec" id="fPick" ${it.lat != null && !it.aprox ? 'hidden' : ''}>Tocar en el mapa</button>
         <button type="button" class="btn-sec" id="fBusca" ${it.lat != null && !it.aprox ? 'hidden' : ''}><svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg>Buscar el lugar</button>
-        <button type="button" class="btn-sec" id="fTraz">${svg('ruta', 'w-4 h-4')}${it.trazado && it.trazado.length > 1 ? 'Seguir dibujando' : 'Dibujar trazado'}</button>
         ${it.trazado && it.trazado.length > 1 ? `<button type="button" class="btn-sec" id="fAjus">${svg('carretera', 'w-4 h-4')}Ajustar a la carretera</button>` : ''}
       </div>
       <label class="etiqueta" for="fDesc">Descripción</label>
@@ -804,7 +822,7 @@ function formulario(it) {
   $('#fPick').onclick = () => { leerForm(); empezarPick('punto'); };
   if ($('#fCambiar')) $('#fCambiar').onclick = e => { e.currentTarget.remove(); $('#fGps').hidden = $('#fPick').hidden = $('#fBusca').hidden = false; };
   $('#fBusca').onclick = () => { leerForm(); sheet.hidden = true; velo.hidden = true; buscaModo = 'form'; abrirBusca(); buscaIn.placeholder = 'Busca el sitio que quieres marcar…'; };
-  $('#fTraz').onclick = () => { leerForm(); empezarPick('trazado'); };
+
   const fa = $('#fAjus');
   if (fa) fa.onclick = async () => {
     fa.disabled = true; fa.textContent = 'Ajustando…';
