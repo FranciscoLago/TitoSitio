@@ -668,12 +668,29 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && !buscaBox.
 /* ---------- Hoja inferior ---------- */
 const sheet = $('#sheet'), velo = $('#velo');
 function abrir(html) {
+  if (cerrandoT) acabarCierre();
   sheet.onclick = null; cerrarPunto();
   sheet.innerHTML = '<div class="w-12 h-1.5 rounded-full bg-arena-300/30 mx-auto mt-2.5 mb-1"></div>' + html;
   sheet.hidden = false; velo.hidden = false; sheet.scrollTop = 0;
   sheet.classList.remove('animate-subir'); void sheet.offsetWidth; sheet.classList.add('animate-subir');
 }
-function cerrar() { sheet.hidden = true; velo.hidden = true; sheet.onclick = null; if (planLinea) { planLinea.remove(); planLinea = null; } }
+// Cerrar con animación: la hoja baja deslizándose y el fondo se aclara (sin cortes bruscos).
+let cerrandoT = null;
+const SALIDA = 'transform .3s cubic-bezier(.4,0,.9,.6), opacity .3s';
+function cerrar() {
+  sheet.onclick = null; if (planLinea) { planLinea.remove(); planLinea = null; }
+  if (sheet.hidden || cerrandoT) return;
+  sheet.classList.remove('animate-subir'); velo.classList.remove('animate-aparecer');
+  sheet.style.transition = SALIDA; velo.style.transition = 'opacity .3s';
+  requestAnimationFrame(() => { sheet.style.transform = 'translateY(105%)'; velo.style.opacity = '0'; });
+  cerrandoT = setTimeout(acabarCierre, 300);
+}
+function acabarCierre() {
+  clearTimeout(cerrandoT); cerrandoT = null;
+  sheet.hidden = true; velo.hidden = true;
+  sheet.style.transition = sheet.style.transform = velo.style.transition = velo.style.opacity = '';
+  velo.classList.add('animate-aparecer');
+}
 velo.onclick = cerrar;
 const cab = t => `<div class="sticky -top-px z-10 bg-cuero-900 flex items-start gap-3 pt-2 pb-3">
   <h2 class="flex-1 font-tit font-bold text-[28px] leading-tight text-arena-50 break-words">${t}</h2>
@@ -689,7 +706,7 @@ sheet.addEventListener('click', e => { if (e.target.closest('[data-a=cerrar]')) 
     if (dy <= 0 || (sheet.scrollTop > 0)) { sheet.style.transform = ''; if (dy < -8) y0 = null; return; }
     if (e.cancelable) e.preventDefault(); sheet.style.transition = 'none'; sheet.style.transform = `translateY(${dy}px)`; }, { passive: false });
   sheet.addEventListener('touchend', () => { if (y0 == null) return; y0 = null; sheet.style.transition = 'transform .2s'; 
-    if (dy > 90) { sheet.style.transform = 'translateY(100%)'; setTimeout(() => { cerrar(); sheet.style.transform = ''; sheet.style.transition = ''; }, 180); }
+    if (dy > 90) { sheet.style.transition = ''; cerrar(); }
     else { sheet.style.transform = ''; setTimeout(() => sheet.style.transition = '', 200); } });
 })();
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !sheet.hidden && velo.onclick) cerrar(); });
@@ -698,7 +715,8 @@ let tt;
 function toast(msg) {
   const t = $('#toast'); t.textContent = msg; t.classList.remove('opacity-0', '-translate-y-2');
   t.classList.toggle('!top-[calc(var(--top)+10px)]', !sheet.hidden);  // con la hoja abierta, arriba del todo para no tapar el título
-  clearTimeout(tt); tt = setTimeout(() => t.classList.add('opacity-0', '-translate-y-2'), 3200);
+  t.classList.add('pointer-events-none'); t.onclick = null;
+  clearTimeout(tt); tt = setTimeout(() => { t.classList.add('opacity-0', '-translate-y-2', 'pointer-events-none'); t.onclick = null; }, t.dataset.largo ? 9000 : 3200); delete t.dataset.largo;
 }
 const fecha = s => s ? new Date(s).toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
 function distKm(a, b) {
@@ -994,7 +1012,11 @@ const puntoBox = $('#punto');
 function cerrarPunto() {
   clearTimeout(puntoT);
   if (puntoMarca) { puntoMarca.remove(); puntoMarca = null; }
-  if (!puntoBox.hidden) { puntoBox.hidden = true; $('#bAdd').hidden = !!pick; }
+  if (!puntoBox.hidden && !puntoBox.dataset.saliendo) {
+    puntoBox.dataset.saliendo = 1; puntoBox.classList.remove('animate-subir');
+    puntoBox.style.transition = SALIDA; requestAnimationFrame(() => puntoBox.style.transform = 'translateY(105%)');
+    setTimeout(() => { if (!puntoBox.dataset.saliendo) return; delete puntoBox.dataset.saliendo; puntoBox.hidden = true; puntoBox.style.transition = puntoBox.style.transform = ''; $('#bAdd').hidden = !!pick; }, 300);
+  }
   puntoLL = null;
 }
 let puntoInfo = null;
@@ -1010,6 +1032,7 @@ function abrirPunto(ll, info) {
   const cerca = items.find(i => i.lat != null && distKm(i, ll) < 0.05);
   if (cerca) $('#puntoTit').textContent = 'Cerca de: ' + cerca.nombre;
   if (info) { $('#puntoTit').textContent = info.nombre; $('#puntoLugar').textContent = info.lugar || ''; }
+  if (puntoBox.dataset.saliendo) { delete puntoBox.dataset.saliendo; puntoBox.style.transition = puntoBox.style.transform = ''; puntoBox.hidden = true; }
   if (puntoBox.hidden) { puntoBox.hidden = false; puntoBox.classList.remove('animate-subir'); void puntoBox.offsetWidth; puntoBox.classList.add('animate-subir'); }
   $('#bAdd').hidden = true;
   // Nombre del lugar (si hay cobertura)
@@ -1041,7 +1064,7 @@ $('#puntoCopiar').onclick = async () => {
 (() => { let y0 = null;
   puntoBox.addEventListener('touchstart', e => { y0 = e.touches[0].clientY; }, { passive: true });
   puntoBox.addEventListener('touchmove', e => { if (y0 == null) return; const dy = Math.max(0, e.touches[0].clientY - y0); puntoBox.style.transform = `translateY(${dy}px)`; }, { passive: true });
-  puntoBox.addEventListener('touchend', e => { const dy = e.changedTouches[0].clientY - (y0 ?? 0); puntoBox.style.transform = ''; y0 = null; if (dy > 70) cerrarPunto(); });
+  puntoBox.addEventListener('touchend', e => { const dy = e.changedTouches[0].clientY - (y0 ?? 0); y0 = null; if (dy > 70) cerrarPunto(); else { puntoBox.style.transition = 'transform .2s'; puntoBox.style.transform = ''; setTimeout(() => puntoBox.style.transition = '', 200); } });
 })();
 map.on('dblclick zoomstart', e => { if (e.type === 'dblclick') clearTimeout(puntoT); });
 map.on('click', e => {
@@ -1382,3 +1405,26 @@ setTimeout(quitarIntro, 4500);
   if (SHARED) document.addEventListener('visibilitychange', () => { if (!document.hidden && !draft && sheet.hidden) cargar(); });
 })();
 }
+
+
+/* ---------- Actualizarse sola ---------- */
+// GitHub Pages y el móvil guardan copias viejas un rato. Al abrir la app o volver a ella, mira si hay versión nueva
+// y, si no estás grabando ni rellenando nada, recarga; si estás ocupado, avisa con un aviso que se puede tocar.
+(() => {
+  const actual = +((document.querySelector('script[src*="app.js"]')?.src.match(/[?&]v=(\d+)/) || [])[1] || 0);
+  let avisado = false;
+  async function mirar() {
+    try {
+      const html = await (await fetch('index.html?_=' + Date.now(), { cache: 'no-store' })).text();
+      const nueva = +((html.match(/app\.js\?v=(\d+)/) || [])[1] || 0);
+      if (!actual || nueva <= actual) return;
+      const ocupado = rec || pick || (!sheet.hidden && sheet.querySelector('#fSitio'));
+      if (!ocupado) return location.reload();
+      if (avisado) return; avisado = true;
+      const t = $('#toast'); t.dataset.largo = 1; toast('Hay una versión nueva de Tito Sitio. Toca aquí para ponerla.');
+      t.classList.remove('pointer-events-none'); t.onclick = () => location.reload();
+    } catch {}
+  }
+  setTimeout(mirar, 4000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') mirar(); });
+})();

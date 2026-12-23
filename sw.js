@@ -1,5 +1,5 @@
 /* Tito Sitio: guarda la web y los trozos de mapa ya vistos para poder abrirla sin cobertura. */
-const VERSION = 'tito-v20';
+const VERSION = 'tito-v21';
 const BASE = ['./', 'index.html', 'app.js', 'styles.css', 'config.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png',
   'vendor/leaflet/leaflet.js', 'vendor/leaflet/leaflet.css', 'vendor/maplibre/maplibre-gl.js', 'vendor/maplibre/maplibre-gl.css',
   'vendor/maplibre/leaflet-maplibre-gl.js', 'vendor/supabase/supabase.js'];
@@ -33,7 +33,7 @@ self.addEventListener('fetch', e => {
   }
   // La propia web: primero internet (para tener siempre la última versión) y, sin cobertura, lo guardado.
   if (u.origin === self.location.origin) {
-    e.respondWith(fetch(r).then(resp => { if (resp.ok) caches.open(VERSION).then(c => c.put(r, resp.clone())); return resp; })
+    e.respondWith(fetch(r, { cache: 'no-cache' }).then(resp => { if (resp.ok) caches.open(VERSION).then(c => c.put(r, resp.clone())); return resp; })
       .catch(() => caches.match(r, { ignoreSearch: true }).then(h => h || caches.match('index.html'))));
   }
 });
