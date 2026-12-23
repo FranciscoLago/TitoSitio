@@ -679,6 +679,19 @@ const cab = t => `<div class="sticky -top-px z-10 bg-cuero-900 flex items-start 
   <h2 class="flex-1 font-tit font-bold text-[28px] leading-tight text-arena-50 break-words">${t}</h2>
   <button class="redondo !w-11 !h-11 shrink-0" data-a="cerrar" aria-label="Cerrar"><svg viewBox="0 0 24 24" class="w-5 h-5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>`;
 sheet.addEventListener('click', e => { if (e.target.closest('[data-a=cerrar]')) cerrar(); });
+// Arrastrar hacia abajo para cerrar la hoja (desde el tirador, o desde cualquier sitio si ya está arriba del todo)
+(() => { let y0 = null, dy = 0;
+  sheet.addEventListener('touchstart', e => {
+    const enAsa = e.touches[0].clientY - sheet.getBoundingClientRect().top < 48;
+    if ((enAsa || (sheet.scrollTop <= 0 && !sheet.querySelector('#fSitio'))) && !e.target.closest('input,textarea,select,.galeria')) { y0 = e.touches[0].clientY; dy = 0; } else y0 = null;
+  }, { passive: true });
+  sheet.addEventListener('touchmove', e => { if (y0 == null) return; dy = e.touches[0].clientY - y0;
+    if (dy <= 0 || (sheet.scrollTop > 0)) { sheet.style.transform = ''; if (dy < -8) y0 = null; return; }
+    if (e.cancelable) e.preventDefault(); sheet.style.transition = 'none'; sheet.style.transform = `translateY(${dy}px)`; }, { passive: false });
+  sheet.addEventListener('touchend', () => { if (y0 == null) return; y0 = null; sheet.style.transition = 'transform .2s'; 
+    if (dy > 90) { sheet.style.transform = 'translateY(100%)'; setTimeout(() => { cerrar(); sheet.style.transform = ''; sheet.style.transition = ''; }, 180); }
+    else { sheet.style.transform = ''; setTimeout(() => sheet.style.transition = '', 200); } });
+})();
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !sheet.hidden && velo.onclick) cerrar(); });
 
 let tt;
@@ -696,6 +709,15 @@ function distKm(a, b) {
 const distTxt = it => yo && it.lat != null ? (d => d < 1 ? Math.round(d * 1000) + ' m' : d.toFixed(d < 10 ? 1 : 0).replace('.', ',') + ' km')(distKm(yo, it)) : '';
 
 /* ---------- Ficha de un sitio ---------- */
+// Enlace de Google Maps que recorre la ruta entera: desde donde estés, por el inicio y 8 puntos repartidos
+// a lo largo del trazado, hasta el final. Google admite 9 paradas como máximo y recalcula el camino entre ellas.
+function urlRutaMaps(t) {
+  const acum = [0]; for (let i = 1; i < t.length; i++) acum.push(acum[i - 1] + distKm({ lat: t[i - 1][0], lng: t[i - 1][1] }, { lat: t[i][0], lng: t[i][1] }));
+  const total = acum[acum.length - 1], c = p => p[0].toFixed(5) + ',' + p[1].toFixed(5), paso = [t[0]];
+  for (let k = 1; k <= 8; k++) { const objetivo = total * k / 9; let i = acum.findIndex(a => a >= objetivo); if (i < 0) i = t.length - 1; paso.push(t[i]); }
+  const fin = t[t.length - 1];
+  return `https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=${c(fin)}&waypoints=${encodeURIComponent([...new Set(paso.map(c))].filter(x => x !== c(fin)).join('|'))}`;
+}
 function verSitio(id) {
   const it = items.find(i => i.id === id); if (!it) return;
   const esRuta = it.trazado && it.trazado.length > 1;
@@ -713,7 +735,9 @@ function verSitio(id) {
     <p class="mt-4 text-[17px] leading-relaxed whitespace-pre-wrap break-words text-arena-100">${it.descripcion ? esc(it.descripcion) : '<span class="text-arena-400">Sin descripción.</span>'}</p>
     ${esRuta ? `<p class="text-sm text-arena-300 mt-2">${svg('ruta', 'w-4 h-4 inline -mt-0.5 text-oro-400')} Recorrido de <b class="text-oro-400">${fmtKm(kmTraza(it.trazado))} km</b>.</p>` : ''}
     <div class="grid grid-cols-2 gap-2 mt-6">
-      ${it.lat != null ? `<a class="btn-main col-span-2" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${it.lat},${it.lng}">${svg('carretera')}${esRuta ? 'Cómo llegar al inicio' : 'Cómo llegar'}</a>` : ''}
+      ${esRuta ? `<a class="btn-main col-span-2" target="_blank" rel="noopener" href="${urlRutaMaps(it.trazado)}">${svg('ruta')}Abrir la ruta en Google Maps</a>
+        <a class="btn-sec col-span-2" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=${it.trazado[0][0]},${it.trazado[0][1]}">${svg('carretera', 'w-4 h-4')}Solo ir al inicio</a>`
+      : it.lat != null ? `<a class="btn-main col-span-2" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${it.lat},${it.lng}">${svg('carretera')}Cómo llegar</a>` : ''}
       ${it.estado !== 'visitado' ? `<button class="btn-sec col-span-2" data-a="visto">${svg('visitado')}Ya he estado aquí</button>` : ''}
       <button class="btn-sec" data-a="gpx">Enviar GPX</button>
       <button class="btn-sec" data-a="plan">${plan.includes(it.id) ? 'Quitar de la salida' : 'Añadir a la salida'}</button>
