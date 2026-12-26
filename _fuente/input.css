@@ -34,8 +34,12 @@
 .leaflet-control-layers { background: rgba(27,21,17,.9) !important; color: #fbf4e4; border: 1px solid rgba(205,176,122,.2) !important; border-radius: 14px !important; backdrop-filter: blur(8px); }
 .leaflet-control-layers-toggle { width: 44px !important; height: 44px !important; filter: invert(.9) sepia(.4); }
 .leaflet-control-layers label { min-height: 36px; display: flex; align-items: center; }
-#map::after { content: ""; position: absolute; inset: 0; z-index: 400; pointer-events: none; box-shadow: inset 0 0 120px 30px rgba(18,14,11,.7);
+#map::after { content: ""; position: absolute; inset: 0; z-index: 400; pointer-events: none; box-shadow: inset 0 0 90px 0 rgba(18,14,11,.45);
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='p'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.75' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .35 0 0 0 0 .25 0 0 0 0 .12 0 0 0 .22 0'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23p)'/%3E%3C/svg%3E"); mix-blend-mode: multiply; }
+
+/* Filtros: el hueco de más deja sitio a la sombra de las tarjetas (el scroll horizontal la cortaba en línea recta) y deja pasar los toques al mapa */
+#chips { padding-bottom: 44px; pointer-events: none; }
+#chips > * { pointer-events: auto; }
 
 /* Pines estilo mapa de juego: aro de latón, banda de color del estado y centro de cuero con grano */
 .pin { background: none; border: 0; }
