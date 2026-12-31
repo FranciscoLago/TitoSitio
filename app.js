@@ -1050,6 +1050,9 @@ const empujar = () => {
   document.documentElement.style.setProperty('--empuje', Math.max(0, h - 92) + 'px');
 };
 const roEmpuje = new ResizeObserver(empujar); roEmpuje.observe(puntoBox); roEmpuje.observe($('#hint'));
+// La cabecera crece si el subtítulo ocupa dos líneas (iPhone 12/13 y otros móviles estrechos): tarjetas, capas y avisos se colocan según su altura real.
+const cabecera = $('header');
+new ResizeObserver(() => { if (cabecera.offsetHeight) document.documentElement.style.setProperty('--cab', cabecera.offsetHeight + 'px'); }).observe(cabecera);
 $('#puntoMarcar').onclick = () => {
   if (!puntoLL) return;
   const t = $('#puntoTit').textContent, sug = t !== 'Punto del mapa' && !t.startsWith('Cerca de: ') ? t : '';

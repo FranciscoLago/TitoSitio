@@ -3,7 +3,7 @@
 @tailwind utilities;
 
 @layer base {
-  :root { --top: max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px)); --bot: max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px)); color-scheme: dark; }
+  :root { --cab: 62px; --top: max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px)); --bot: max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px)); color-scheme: dark; }
   html, body { height: 100%; }
   [hidden] { display: none !important; }
   body { @apply bg-cuero-950 text-arena-50 font-sans antialiased overflow-hidden; -webkit-tap-highlight-color: transparent; overscroll-behavior: none;
@@ -30,7 +30,7 @@
 .capa-juego { filter: sepia(.55) saturate(.9) contrast(1.08) brightness(.92) hue-rotate(-10deg); }
 .leaflet-control-attribution { font-size: 10px; background: rgba(18,14,11,.7) !important; color: #cdb07a !important; }
 .leaflet-control-attribution a { color: #e8b65a !important; }
-.leaflet-top.leaflet-right { top: calc(var(--top) + 122px); }
+.leaflet-top.leaflet-right { top: calc(var(--top) + var(--cab) + 60px); }
 .leaflet-control-layers { background: rgba(27,21,17,.9) !important; color: #fbf4e4; border: 1px solid rgba(205,176,122,.2) !important; border-radius: 14px !important; backdrop-filter: blur(8px); }
 .leaflet-control-layers-toggle { width: 44px !important; height: 44px !important; filter: invert(.9) sepia(.4); }
 .leaflet-control-layers label { min-height: 36px; display: flex; align-items: center; }
